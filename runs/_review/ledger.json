@@ -1,0 +1,7 @@
+{
+  "_schema": "calibration-coverage-ledger/v1",
+  "_purpose": "Coverage gate ledger — every (sub_problem, run_id) group reviewed before docs/reports/phase_*.md write/edit. See docs/ops/agent_design.md §三.",
+  "_states": ["never", "stale", "current"],
+  "_updated_at": null,
+  "groups": {}
+}

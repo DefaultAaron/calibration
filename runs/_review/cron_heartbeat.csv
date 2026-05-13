@@ -1,0 +1,5 @@
+cron_id,last_run_ts,exit_code,duration_s,host,notes
+# Cron heartbeat audit (task_breakdown.md §6 3.1).
+# `scripts/audit_trigger_coverage.py` and any future watchdog cron MUST append one row per invocation.
+# File age <26h is required by publisher Step 0 — gap → publisher fails closed (assumes cron is silently dead).
+# exit_code = 0 success, non-zero failure (still record); duration_s = wall-clock seconds.

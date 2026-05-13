@@ -10,7 +10,7 @@
 ## §1 门禁规则总览
 
 ```
-R0 (6 prerequisites)                          —— blocks ALL Phase 1 execution
+R0 (11 prerequisites, Gate A/A'/B/C — see §2)
    ↓
 Phase 1a (REQUIRED)                           —— blocks Phase 2 entry
    ├── 1a.C  Camera calibration  (cam intrinsics + Cam-W↔Cam-T projection extrinsic)
@@ -27,16 +27,39 @@ Phase 3 (after 1a + Phase 2 baseline)         When 1b completes → Phase 2 fusi
 
 **关键含义**: Phase 2 / Phase 3 / 部署可以在没有 cross-calibration 的情况下进行,代价是 fusion / LiDAR-aided 距离 GT / OCaMo monitoring 不可用。Cross-calibration 完成后这些能力**逐项启用**,无需重新进入 Phase 1。
 
-## §2 R0 阻断项(必须 closure)
+## §2 R0 阻断项 — 单一权威清单(必须 closure)
 
-| # | 阻断项 | 影响范围 | 状态 |
-|---|---|---|---|
-| R0.1 | 镜头变体 / FOV 实物确认 | 1a.C, 1b.X (锁定畸变模型类) | 待办 |
-| R0.2 | Vendor intrinsic 读取方法 + ISP-in-flight 澄清 | 1a.C(factory-intrinsic 主路径) | 待办 |
-| R0.3 | ROS 发行版 + bench vs on-vehicle 部署拆分 | 1a.L, 1b.X(DVLC / small_gicp / Open3D aarch64 path) | 待办 |
-| R0.4 | GPL-3.0 工具法律立场 | 1b.X(TIER IV CalibrationTools bench 使用?) | 待办 |
-| R0.5 | Reflective AprilTag / ChArUco 靶硬件 | 1b.X(Cam-T↔M1P 0.5m×0.5m retroreflective; §10) | 待办 |
-| R0.6 | 车辆 CAD / mount survey | 1a.L, 1b.X(初始 extrinsic priors) | 待办 — **已知**:50mm 牌照下,250mm 车顶,M1P 车顶前向,Helios-L/R 后视镜下盲区 |
+**本节是全项目 R0 closure 的 single source of truth**;`calibration_scope.md` §六 与 `workflow_v1.md` §9 已收敛为本节的引用。每项有明确 gate 类别:
+
+- **Gate A(5 项)— 阻断 Phase 1a execution(因此阻断 Phase 2 进入)**:物理 / 工具链 / 信息前置不到位时,1a(required 路径)起不来。
+- **Gate A'(2 项)— 仅阻断 Phase 1b execution(best-practice;不阻断 Phase 2 进入)**:1a 可独立跑,但 A' 缺失时 1b cross-cal 无法启动,系统留在 camera-only + LiDAR-only(§4 degraded mode)。
+- **Gate B(2 项)— 阻断首次 published_matrix 流转**:1a/1b 跑得动,但矩阵不能进 atomic publisher(plumbing 与契约前置)。
+- **Gate C(2 项)— 阻断首份 R1 phase report**:可以跑、可以发,但报告无法 closure(规则量化 / 回流策略前置)。
+
+| # | 阻断项 | Gate | 影响范围 | 状态 |
+|---|---|---|---|---|
+| R0.1 | 镜头变体 / FOV 实物确认 | A | 1a.C, 1b.X(锁定畸变模型类) | 待办 |
+| R0.2 | Vendor intrinsic 读取方法 + ISP-in-flight 澄清 | A | 1a.C(factory-intrinsic 主路径) | 待办 |
+| R0.3 | ROS 发行版 + bench vs on-vehicle 部署拆分 | A | 1a.L, 1b.X(DVLC / small_gicp / Open3D aarch64 path) | 待办 |
+| R0.4 | GPL-3.0 工具法律立场 | A' | 仅 1b.X(TIER IV CalibrationTools bench 使用?1a 主栈不含 GPL 工具) | 待办 |
+| R0.5 | 1b 远距 retroreflective AprilTag 靶硬件 | A' | 仅 1b.X.M1P Cam-T↔M1P(0.5m×0.5m retroreflective 3M DG3;详 [`workflow_v1.md`](workflow_v1.md) §10)。1a 相机标定使用普通 ChArUco / AprilTag(打印件即可,不计 R0) | 待办 |
+| R0.6 | 车辆 CAD / mount survey | A | 1a.L, 1b.X(初始 extrinsic priors) | 待办 — **已知**:50mm 牌照下,250mm 车顶,M1P 车顶前向,Helios-L/R 后视镜下盲区 |
+| R0.7 | Helios 32 详细规格 + LiDAR `serial` 模式 | A | 1a.L(精确 FOV / 角分辨率 / 测距;`lidar_id` 厂家序列 vs 项目内部序列) | 待办 — 从 `docs/hardware/LiDAR/Helios 32 产品手册.pdf` 提取并写回 `CLAUDE.md` 表 |
+| R0.8 | **Publisher / resolver / schema validator MVP skeleton** | B | 任何 1a/1b 矩阵发布 | 待办 — `scripts/publish_matrix.py` + `scripts/manifest_resolver.py` + `scripts/validate_matrix_schema.py` fail-closed 骨架;CI smoke test green;HMAC 钥匙托管按 PH.7 runbook;详 `workflow_v1.md` §12 + §13(本仓 §7 PH.1/PH.3/PH.5 的最小可行版本) |
+| R0.9 | **集成契约 v0(`docs/integration/v0_protocol.md`)** | B | 1a 任何矩阵发布到 traffic-light | 待办 — 与 traffic-light `inference/` 维护者(本人)对齐 `calibration_scope.md` §五 两条权威路径的具体执行 |
+| R0.10 | **Extrinsic change protocol(`docs/integration/extrinsic_change_protocol.md`)** | C | R1 phase report closure(任何外参变更回流) | 待办 — 1b 完成时何时触发 traffic-light R2 dataset LiDAR-aided 距离 GT 重算 |
+| R0.11 | **Phase 1 决策规则量化** | C | R1 phase report closure | 待办 — `calibration_scope.md` §三 决策规则草案中所有 "TBD / 草案" 由文献 + OSS 默认 + R0 试跑校准定稿;**Phase 2/3 在 Phase 1 完成前禁止定稿** |
+
+**R0 closure judgement**:
+
+- **Gate A 全部 closure**(R0.1, R0.2, R0.3, R0.6, R0.7,共 5 项)→ 允许 R1 启动 **1a** 任务实跑(矩阵可写到 `runs/<sub_problem>/<run_id>/` 但**未必能发布**)。Phase 2 进入仍要求 1a 完成。
+- **Gate A' 全部 closure**(R0.4, R0.5,共 2 项)→ 允许 1b cross-cal 启动。**Gate A' 未 closure 不阻断 Phase 2 进入**,只让 1b 不能起步,系统留在 camera-only + LiDAR-only 模式。
+- **Gate B 全部 closure**(R0.8, R0.9,共 2 项)→ 允许首个矩阵进 atomic publisher → traffic-light。
+- **Gate C 全部 closure**(R0.10, R0.11,共 2 项)→ 允许首份 `docs/reports/phase_1.md` 走 coverage gate 提交。
+
+部分 closure 允许 stage 推进(例如 Gate A done 而 Gate B 未 done → 跑标定、写工件、不发布;Gate A done 而 Gate A' 未 done → 跑 1a,1b 暂缓),但**不允许跨 Gate 借用**(例如 Gate A 未 closure 强行跑 1a 任务,即使是为了"先看看效果",必须列入 `bypass_log.csv`)。
+
+R0 项编号(R0.1-R0.11)与 gate 分类**正交**:gate 反映依赖关系,编号反映规划次序。重排顺序保持 R0.1-R0.7 = 物理硬件 / 工具链组(Gate A 或 A'),R0.8-R0.11 = plumbing 与 deliverable 组(Gate B 或 C)。
 
 ## §3 Phase 1a — REQUIRED(门禁 Phase 2)
 
@@ -61,7 +84,7 @@ Phase 3 (after 1a + Phase 2 baseline)         When 1b completes → Phase 2 fusi
 
 | 子任务 | 工具 | 产出 | 通过判据 |
 |---|---|---|---|
-| 1a.C.X.50.1 — 50mm baseline Kalibr multi-cam 采集 | Kalibr multi-cam,共视 ChArUco | `runs/cam_to_cam_50mm/<run_id>/` | Capture diversity:Cam-T center cone 内 ≥10 共视靶位置 |
+| 1a.C.X.50.1 — 50mm baseline Kalibr multi-cam 采集 | Kalibr multi-cam,共视 ChArUco | `runs/cam_cam_projection_50mm/<run_id>/` | Capture diversity:Cam-T center cone 内 ≥10 共视靶位置 |
 | 1a.C.X.50.2 — 50mm baseline extrinsic 估算 | Kalibr → wrapper `kalibr_to_matrix.py` strip stereo artifacts | `matrix_kind: cam_cam_projection_extrinsic` published | Projection residual P95 < 1px (median <0.5px) **inside Cam-T center cone**;边缘外推不计 |
 | 1a.C.X.50.3 — Anti-stereo guard 验证 | `tests/test_anti_stereo_ast.py` + schema validator | CI green | `usage_contract: projection_only` present;无 stereo 字段;AST scanner 无 violation |
 | 1a.C.X.250.{1,2,3} — 250mm baseline 同上 | 同上 | 独立 published matrix | 同上 |
@@ -99,9 +122,13 @@ LiDAR 厂家通常出厂校准 intrinsics(beam angle correction / timing offset 
 
 ```
 Phase 1a complete = 1a.C complete AND 1a.L complete AND 1a.T complete
-                  AND all matrices through atomic publisher (§12)
+                  AND all matrices through atomic publisher (workflow_v1.md §12)
                   AND audit logs (publish_log.csv, ledger.json) up to date
+                  AND R0 Gate B closure (R0.8 publisher/resolver/schema-validator MVP)
+                  AND R0 Gate B closure (R0.9 integration v0_protocol.md signed off)
 ```
+
+R0.8 is what makes "atomic publisher (§12)" a concrete fail-closed code path rather than an aspiration; without R0.8 the gate "all matrices through atomic publisher" is non-decidable and Phase 1a is blocked at publication step, regardless of how many 1a.C/1a.L/1a.T tasks have run.
 
 ## §4 Phase 1b — BEST PRACTICE(parallel,**不**门禁 Phase 2)
 
@@ -224,7 +251,7 @@ R3+       : 1b.X.Helios derivation + 横向 fusion
 ```csv
 task_id,owner,started_at,completed_at,status,run_id,verdict,notes
 1a.C.W2,<email>,2026-06-01,2026-06-03,completed,intrinsic/cam_w_20260601-001,pass,
-1a.C.X.50.1,<email>,2026-06-03,,in_progress,cam_to_cam_50mm/20260603-001,,kalibr capture round 1
+1a.C.X.50.1,<email>,2026-06-03,,in_progress,cam_cam_projection_50mm/20260603-001,,kalibr capture round 1
 ```
 
 Phase 1a closure 检查脚本:`scripts/check_phase_1a_closure.py` — 扫描 ledger,确认所有 REQUIRED 任务 `verdict=pass`,所有 published_matrix 通过 atomic publisher。

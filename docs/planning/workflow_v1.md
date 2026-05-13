@@ -50,7 +50,7 @@ Phase 1 拆为 **1a(REQUIRED,门禁 Phase 2)** + **1b(BEST PRACTICE,并行,**不
 #### Phase 1a — REQUIRED(门禁 Phase 2 进入)
 
 ```
-0.  R0 阻断项 closure(§9 六个 hard prerequisites)
+0.  R0 Gate A closure(详 [`task_breakdown.md`](task_breakdown.md) §2 — Gate A 5 项,Gate A' 2 项为 1b 专用,不阻断本节;Gate B/C 见 §9)
 1.  Factory intrinsics 读取(Cam-W, Cam-T)→ factory_intrinsic_archive
 2.  Factory intrinsics 验证(OpenCV ChArUco + 重投影)
        通过 → published_matrix intrinsic_source=vendor_factory
@@ -291,14 +291,14 @@ Maintenance gate 多维评估: commit volume + open-issue pattern + ROS distro c
 
 ## §9 R0 阻断项(Phase 1 启动前 hard prerequisites)
 
-**Phase 1 execution 不能开始,直至所有 6 项 closure**:
+**R0 closure 单一权威清单在 [`task_breakdown.md`](task_breakdown.md) §2**(11 项 + Gate A/B/C 分类)。本节不重复 R0 项,以免漂移。Gate 语义概述:
 
-1. **镜头变体 / FOV 实物确认** — SOP 标注 Cam-W ~38° / Cam-T ~10° 不与公开变体精确吻合(详 `calibration_scope.md` §一)。需核对实物型号后缀,锁定畸变模型类(pinhole+radtan / fisheye / 自定义)
-2. **Vendor intrinsic 读取方法 + ISP-in-flight 澄清** — 与森云对齐(I2C / SDK / CLI);是否 ISP 在输出 YUV 前应用了存储 intrinsics(影响残差解释)
-3. **ROS 发行版 + bench vs on-vehicle 部署拆分** — 影响 DVLC / small_gicp / Open3D 的 aarch64 build path
-4. **GPL-3.0 工具法律立场** — TIER IV CalibrationTools 仅 bench 使用是否可接受(无再分发风险)?
-5. **Reflective AprilTag / ChArUco 靶硬件可用性** — sized for M1P + far Cam-T(§10 spec: 0.5m × 0.5m retroreflective 3M DG3)
-6. **车辆 CAD / mount survey** — M1P + Helios-L/R + 两套相机基线(50mm + 250mm)→ 初始 extrinsic priors
+- **Gate A**(5 项,R0.1 / R0.2 / R0.3 / R0.6 / R0.7)阻断 **Phase 1a** execution 启动 — 因此实际阻断 Phase 2 进入。
+- **Gate A'**(2 项,R0.4 / R0.5)仅阻断 **Phase 1b** execution(cross-cal best-practice 路径)— 不阻断 Phase 2 进入,只让 1b 起不来,系统进 camera-only + LiDAR-only degraded mode。
+- **Gate B**(2 项,R0.8 / R0.9)阻断**首次** published_matrix 流转 — 跑标定 OK,但 atomic publisher(§12)与集成契约(`docs/integration/v0_protocol.md`)未就绪时不能发布。本文档 §12 publisher 与 §4 resolver 在 R0.8 中以最小可行版本(skeleton + fail-closed)交付。
+- **Gate C**(2 项,R0.10 / R0.11)阻断首份 R1 phase report closure — 决策规则未定稿 / 回流策略未对齐时 evidence review 没有判 pass/fail 的依据。
+
+部分 Gate closure 时:Gate A done → 允许跑 1a 写工件不发布;Gate A' done → 允许跑 1b;Gate B done → 允许发布;Gate C done → 允许 R1 报告闭环。详细判定与跨 Gate 借用禁令见 task_breakdown §2。
 
 ---
 

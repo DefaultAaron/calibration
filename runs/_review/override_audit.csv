@@ -1,0 +1,5 @@
+timestamp,override_id,matrix_id,operator,cosigner,evidence_hash,quota_bucket,reason
+# Manifest resolver structured-override audit (workflow_v1.md §4 / PH.3).
+# One row per consume-chain override that bypasses freshness/staleness rejection.
+# Dual-signature required: `operator` ≠ `cosigner` (workflow §4 quota check).
+# `quota_bucket` = monthly bucket id; `evidence_hash` = SHA-256 of the justification artifact (issue, ADR, capture log).

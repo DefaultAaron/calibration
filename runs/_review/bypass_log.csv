@@ -1,0 +1,6 @@
+timestamp,who,deliverable,deferred_groups,reason
+# Coverage-gate one-shot bypass audit (workflow_v1.md §4 / CLAUDE.md "Coverage gate").
+# Every `runs/_review/.gate_override` consumption MUST append one row here.
+# Columns: ISO-8601 timestamp, operator id/email, the phase report being unblocked,
+# semicolon-separated (sub_problem × run_id) pairs that remained never/stale,
+# free-text justification (cite linked issue / Slack / PR).

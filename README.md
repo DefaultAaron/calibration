@@ -54,19 +54,24 @@ Vendored OSS tools land at the top level (gitignored), with the upstream commit 
 
 ```
 calibration/
-├── configs/                     # target boards, sensor profiles, decision rules
-├── scripts/                     # wrappers around OSS calibration tools
-├── components/                  # any first-party glue / format converters
-├── data/                        # raw captures (gitignored)
-├── runs/                        # outputs: matrices + residuals + evidence (gitignored)
+├── configs/                     # target boards, sensor profiles, decision rules        [planned]
+├── scripts/                     # wrappers around OSS calibration tools                 [planned — publisher/resolver skeletons are R0.8 deliverable]
+├── components/                  # any first-party glue / format converters              [planned]
+├── data/                        # raw captures (gitignored)                             [created on first capture]
+├── runs/                        # outputs: matrices + residuals + evidence (gitignored, with runs/_review/ carve-out for audit trail)
 ├── docs/
-│   ├── planning/                # round plans (Chinese)
-│   ├── reports/                 # round reports (Chinese, append-only)
-│   ├── integration/             # how matrices flow to ../traffic-light/
-│   └── ops/                     # per-tool setup runbooks
-├── tests/
-└── THIRD_PARTY_LICENSES.md      # upstream commit + local changes per vendored tool
+│   ├── planning/                # round plans (Chinese)                                 [present]
+│   ├── reports/                 # round reports (Chinese, append-only)                  [planned — first artifact in R1]
+│   ├── hardware/                # vendor PDFs, mount surveys                            [present]
+│   ├── integration/             # how matrices flow to ../traffic-light/                [planned — v0_protocol.md is R0.9 deliverable, extrinsic_change_protocol.md is R0.10]
+│   ├── ops/                     # per-tool setup runbooks + agent_design.md             [present, grows per tool]
+│   └── _archive/                # superseded docs, kept for historical context only
+├── tests/                       # AST anti-stereo scanner, contract tests               [planned — R0.8 brings test skeletons]
+├── THIRD_PARTY_LICENSES.md      # upstream commit + local changes per vendored tool    [planned — first entry on first vendoring]
+└── runs/_review/                # tracked audit trail (ledger, bypass log, publish log, task ledger, override audit)
 ```
+
+Only `[present]` entries currently exist. `[planned]` items are tracked as R0 deliverables in `docs/planning/task_breakdown.md` §2 — they are commitments, not aspirations, and the gate rules in that table tell you which planned artifacts must exist before which kind of work can proceed.
 
 ## Environment
 

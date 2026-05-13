@@ -1,0 +1,4 @@
+session_id,publish_ts,ptp_p50_ms,ptp_p95_ms,ptp_p99_ms,ptp_max_ms,sync_warn_count,sync_unusable_count,consecutive_max_streak
+# Sync-domain quantile summary used by atomic publisher §12 Step 3 freshness check.
+# One row appended at the moment of publication; references the session whose raw sync_log.csv was the source.
+# Publisher rejects when ptp_p99_ms > 1.0 OR sync_unusable_count > 0 OR consecutive_max_streak ≥ 3.

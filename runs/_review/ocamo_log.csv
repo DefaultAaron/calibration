@@ -1,0 +1,7 @@
+timestamp,baseline_id,cam_lidar_pair,drift_signal_value,drift_state,severity_tier_route,monitor_status,notes
+# OCaMo online-drift monitor log (task_breakdown.md §5 2.2; workflow_v1.md §5).
+# One row per OCaMo evaluation tick; aggregates feed into severity tier router.
+# drift_state ∈ {below_soft, soft_to_hard, hard}; severity_tier_route ∈ {none, tier_1, tier_2}.
+# OCaMo is ADVISORY ONLY — never load-bearing for safety; only routes Tier 1-2 (workflow_v1.md §8 license + deployment matrix).
+# Tier 3-4 routing decisions are NOT OCaMo's authority; severity router uses non-OCaMo deterministic evidence (pre_drive_rms_violation, ptp_persistent_violation, mechanical_intervention_logged, scheduled_monthly) to escalate. These remain active in degraded mode (workflow_v1.md §5).
+# Phase 2 entry without any 1b.X.M1P → OCaMo not deployed → this file remains empty (no rows). That state is legal.

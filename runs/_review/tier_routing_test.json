@@ -1,0 +1,13 @@
+{
+  "_schema": "tier-routing-dry-run/v1",
+  "_purpose": "Synthetic-drift dry-run results validating severity tier routing — Phase 2.4 (task_breakdown.md §5).",
+  "_tiers": {
+    "tier_0": "no drift, no action",
+    "tier_1": "OCaMo soft warning, advisory route only",
+    "tier_2": "DVLC target-less recheck (best-practice; needs 1b.X.M1P baseline)",
+    "tier_3": "abbreviated capture recalibration",
+    "tier_4": "full Phase 1 recalibration (mechanical intervention severity)"
+  },
+  "_last_run_ts": null,
+  "results": []
+}

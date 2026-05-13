@@ -1,5 +1,7 @@
 # Static Calibration for Camera, LiDAR, and Cross-Sensor Systems
 
+> **ARCHIVED (2026-05-13)** — superseded by `docs/planning/workflow_v1.md` (end-to-end workflow, top-3 OSS stack, production hardening, AGREED through 6 rounds of plan-conflictor review) and `docs/planning/task_breakdown.md` (1a required / 1b best-practice gating). Kept only as historical context for the early GPT-derived survey; do **not** treat anything below as authoritative. Any conflict with the planning docs above is resolved in favor of the planning docs.
+
 ## Overview
 
 Static calibration refers to estimating the spatial relationship (extrinsic parameters) between sensors while the sensor rig itself remains stationary. The process may still involve moving a calibration target, but does not require motion trajectories, SLAM, or hand-eye calibration sequences.

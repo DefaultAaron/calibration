@@ -1,0 +1,8 @@
+timestamp,trigger_id,baseline_id,sensor_pair,severity_tier,decision,resolver_action,notes
+# Trigger coverage audit log (task_breakdown.md §6 3.1 / workflow_v1.md §5 + §12 Step 0).
+# One row per trigger evaluation by `scripts/audit_trigger_coverage.py` (daily cron).
+# trigger_id ∈ {scheduled_monthly, pre_drive_rms_violation, ptp_persistent_violation, mechanical_intervention_logged, ocamo_drift_consecutive}.
+# These are the 5 canonical triggers defined in workflow_v1.md §5 "Recalibration Trigger Coverage Guarantee".
+# DVLC target-less recheck is an ACTION (tier_2 response), not a base trigger — do NOT add as a trigger_id.
+# decision ∈ {fired, inert, not_applicable, suppressed}; severity_tier ∈ {0,1,2,3,4}.
+# File age <26h is required by publisher Step 0 — gap → publisher fails closed.

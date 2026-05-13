@@ -1,0 +1,5 @@
+session_id,start_ts,end_ts,ptp_p99_ms,sync_warn_ratio,abnormal_streak_frames,flag,notes
+# Per-session sync-domain health summary (workflow_v1.md §12 Step 3 publisher pre-check).
+# Aggregates per-capture-session sync_log.csv into a single row at session close.
+# flag ∈ {ok, sync_warn, sync_unusable}; publisher fails closed on any flag ≠ ok.
+# Distinct from per-frame raw sync_log.csv (lives under runs/<sub_problem>/<run_id>/).

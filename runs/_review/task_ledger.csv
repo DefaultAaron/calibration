@@ -1,0 +1,6 @@
+task_id,owner,started_at,completed_at,status,run_id,verdict,notes
+# Per-task execution ledger (task_breakdown.md §9).
+# task_id MUST match an atomic task id from task_breakdown.md (e.g., 1a.C.W2, 1a.L.3, R0.1).
+# status ∈ {pending, in_progress, blocked, completed, abandoned}.
+# verdict ∈ {pass, fail, partial, n/a}; populated only when status=completed.
+# `run_id` references runs/<sub_problem>/<run_id>/ (empty for prerequisite/operational tasks).

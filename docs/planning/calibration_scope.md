@@ -143,7 +143,7 @@ provenance:                  {calibration_repo_commit, vendor_supplied}
 
 ```yaml
 matrix_id:          <UUID 或 timestamp-baseline 派生>
-matrix_kind:        intrinsic | cam_to_cam | cam_to_lidar | lidar_to_lidar | time_offset
+matrix_kind:        intrinsic | cam_cam_projection_extrinsic | cam_to_lidar | lidar_to_lidar | time_offset
 baseline_id:        50mm | 250mm                # 关联到具体车辆 / 安装位
 captured_at:        <ISO 8601>                  # 标定 / 验证发生时间
 calib_session:      <采集 session_id>
@@ -166,7 +166,7 @@ provenance:         {calibration_repo_commit, vendored_tool_commit | factory_doc
 | kind | 必填的设备 ID | 备注 |
 |---|---|---|
 | `intrinsic` | **正好一个** sensor_id —— `sensor: {channel: Cam-W \| Cam-T, serial}` | 不要求其他通道或 LiDAR 字段 |
-| `cam_to_cam` | `camera_w: {serial}`, `camera_t: {serial}` | 不要求 lidar_id |
+| `cam_cam_projection_extrinsic` | `camera_w: {serial}`, `camera_t: {serial}`, `usage_contract: projection_only`, `forbidden_downstream: [disparity_computation, depth_from_stereo, rectified_pair_baseline]`, `translation_serializable: false` | 不要求 lidar_id;**禁** `cam_to_cam` 通用 kind(anti-stereo 契约,详 [`workflow_v1.md`](workflow_v1.md) §11);schema validator 缺 `usage_contract` → 拒发布 |
 | `cam_to_lidar` | `camera: {channel, serial}`, `lidar: {model: M1P\|Helios-L\|Helios-R, serial}` | LiDAR 锁定**前** `serial` 可填 `pending`,但 `model` 必须确切,且矩阵不进生产路径 |
 | `lidar_to_lidar` | `lidar_a: {...}`, `lidar_b: {...}` | 两个 LiDAR 都填 |
 | `time_offset` | 参与同步的传感器 ID 列表 | offset 单位 ns;参考通道明确标 |
@@ -213,11 +213,13 @@ provenance:         {calibration_repo_commit, vendored_tool_commit | factory_doc
 
 ### Phase 2 — Motion / Online Calibration(运动 / 在线标定)
 
-**工程目标**:行驶过程中补偿振动 / 温度 / 形变带来的小幅外参漂移。**Phase 2 进入前必须完成的预置工作**:
+**工程目标**:行驶过程中补偿振动 / 温度 / 形变带来的小幅外参漂移。**Phase 2 拆分进入条件**(对齐 [`task_breakdown.md`](task_breakdown.md) §1 1a/1b gating split):
 
-1. 准备一段"基准行驶段"(R2 SOP 现有龙门 session 之一),含静态标定基线 + LiDAR 真值 + 已知抖动场景。
-2. 把"在线标定有效"量化为:基准段上的 (a) 残差时间序列 P99 不发散、(b) 与静态基线相比的下游投影误差(LiDAR → Cam-W)不变差、(c) 触发 / 收敛步数有界。
-3. 没完成 1+2 → Phase 2 暂不进入实施,留在 carry-forward。
+- **Phase 2.1(basis driving segment 冻结)进入条件**:1a 完成即可。不要求 1b cross-cal,不要求 LiDAR 真值的下游投影非回归判据(因为没有 cam↔LiDAR baseline)。basis 段只录,不评。
+- **Phase 2.2-2.4(OCaMo 部署 + drift threshold 校准 + tier dry run)进入条件**:1a 完成 **AND 至少一组 `1b.X.M1P` 完成**(详 [`task_breakdown.md`](task_breakdown.md) §5)。此时(且仅此时)才能用 (a) 残差时间序列 P99 不发散、(b) 与静态基线相比 LiDAR → Cam-W 下游投影误差不变差、(c) 触发 / 收敛步数有界 三条量化"在线标定有效"。
+- **Degraded-mode 规则**:1b 全空 → Phase 2.1 可进入,2.2-2.4 暂缓;OCaMo 不部署;系统在 camera-only + LiDAR-only 模式运行;Tier 1-2 routing 不可用,触发器降级到 Tier 3 全重标定路径(详 task_breakdown §4 "Phase 3 reduced capability without 1b")。
+
+**禁止**用 1b 完成度作为 Phase 2 进入的 ALL-OR-NOTHING 门禁 —— 1a 完成 + Phase 2.1 是基础保障;1b.X.M1P 增量解锁 2.2-2.4 子能力。
 
 #### Phase 2 候选工具(R0 之后再调研)
 
@@ -249,20 +251,7 @@ provenance:         {calibration_repo_commit, vendored_tool_commit | factory_doc
 
 - `inputs.yaml` —— 传感器配置(对齐 §一)、靶规格、采集 session、OSS 工具版本 + commit
 - `<matrix_kind>.yaml` —— 按 §二 schema,所有必填字段不可空
-- `residuals.json` —— **schema** 必含:
-  ```json
-  {
-    "matrix_kind": "...",
-    "n_samples": <int>,
-    "rms_px": <float>,            // 总体 RMS
-    "rms_per_corner": {...},      // 标定靶角点分布
-    "rms_per_image": [...],       // per-image,识别离群帧
-    "rms_per_distance_bin": {...}, // 标定靶距离分段
-    "train_holdout_split": { "train": [...], "holdout": [...] },
-    "outliers_removed": <int>,
-    "outlier_policy": "<3sigma|fixed_threshold|none>"
-  }
-  ```
+- `residuals.json` —— **canonical schema 由 [`workflow_v1.md`](workflow_v1.md) §7 单一定义**(angular + normalized px 主要指标;`rms_px` 仅作 legacy 字段;`outlier_policy = 3sigma_per_corner` 在 publication 时锁死,任何替代策略需 maintainer + cosigner + 新策略 ID 才允许)。本节不复制 schema 以避免漂移。**任一矩阵的 residuals.json 缺字段 / outlier_policy 不为 `3sigma_per_corner` → 矩阵不予发布**(publisher §12 Step 4 拒绝)。`train_holdout_split` 由各 sub-problem 的决策规则节(§三)单独要求,不在 residuals 主 schema 内。
 - `residuals_plots/` —— 角点误差散点 / 时序图 / 距离 binning 直方图
 - `SEED.txt`(若 OSS 工具暴露种子)—— **启动时写**,从同目录续跑时不覆盖
 - `provenance.yaml` —— 本仓 commit + vendored OSS commit + traffic-light SOP commit(本项目所依赖的契约版本)
@@ -293,14 +282,12 @@ R0 必须先与 traffic-light 侧的 `inference/` 维护者(本人)对齐这两�
 
 ## 六、Round 0 待解决问题(进入 R1 之前必须 closure)
 
-1. **镜头变体 / FOV 确认(BLOCKER 级)**:核对实物相机模组完整型号后缀(详 §一)→ 锁定 Cam-W / Cam-T 的实际镜头变体与畸变模型类别(pinhole + radtan vs fisheye vs custom)→ 同步修订 R2 SOP §2.1 与本节。
-2. **靶选型**:棋盘 vs ChArUco vs AprilTag —— Cam-W LFM 启用下 PWM 标定靶可,Cam-T 无 LFM 仅白天 / 连续光源。建议组合靶(图案 + LiDAR 可见反射)用一次试跑验证。靶尺寸 / 距离需匹配 §一 锁定的镜头 FOV。
-3. **第一个跑通的子问题**:推荐 **Cam-W 工厂内参读取 + 验证流水线**(详 §一 工厂内参 + §三 Phase 1)。此选择优于"从零标定"是因为工厂内参通常已有 → 现实主路径需要先验证。打通该流水线 = §二 schema(`intrinsic_source=vendor_factory`)+ §四 工件 + §五 契约 + 三方并行调研 + 迭代对抗循环的完整端到端跑通。
-4. **集成契约第一版**:与 traffic-light `inference/` 维护者对齐 §五 表格中每条的具体执行;产出 [`docs/integration/v0_protocol.md`](../integration/v0_protocol.md)。
-5. **重标定回流策略**:已有 R2 session 的 LiDAR-aided 距离 GT,在外参变更时何时重算?触发阈值?写入 [`docs/integration/extrinsic_change_protocol.md`](../integration/extrinsic_change_protocol.md)。
-6. **决策规则量化**:§三 各阶段表格中的"草案 / 占位",通过文献 + OSS 默认值 + 第一次试跑校准定稿;**Phase 2/3 在 Phase 1 完成前不允许定稿**。
-7. **Helios 32 详细规格 + LiDAR `serial` 模式**:Helios 32 的精确 FOV / 角分辨率 / 测距规格从 `docs/hardware/LiDAR/Helios 32 产品手册.pdf` 提取并填入 §一 表格;`lidar_id` 是用厂家出厂 ID 还是项目内部序列号需要决定。M1P 主参数已锁定(§一)。
-8. **工厂内参读取方法**:与森云对齐 Cam-W / Cam-T 的工厂内参读出方法(I2C / SDK / 工具命令),并确认 ISP 是否在路径中应用了存储内参(影响残差解释 —— 详 §一 工厂内参子节)。
+**R0 closure 清单 single source of truth 在 [`task_breakdown.md`](task_breakdown.md) §2**(11 项 + Gate A/B/C 分类)。本节不再列具体阻断项以避免漂移 —— 任何 R0 项的增减、状态变更都改 task_breakdown 那一张表,**不在本文复制**。
+
+本节仅记**与本 scope 文档强相关**的两类语义提示:
+
+- **第一个跑通的子问题**(operational orientation):推荐从 **Cam-W 工厂内参读取 + 验证流水线**起步(详 §一 工厂内参 + §三 Phase 1)。选这个不是因为它最难,而是因为工厂内参通常已有 → 现实主路径需要先验证,而不是从零标定。打通这条流水线 = §二 schema(`intrinsic_source=vendor_factory`)+ §四 工件 + §五 契约 + 三方并行调研 + 迭代对抗循环的完整端到端跑通。不是 R0 阻断项(不属 Gate A/B/C),但是 R1 进入后的第一推荐路径。
+- **靶选型 sanity**:棋盘 vs ChArUco vs AprilTag —— Cam-W LFM 启用下 PWM 标定靶可,Cam-T 无 LFM 仅白天 / 连续光源。建议组合靶(图案 + LiDAR 可见反射)用一次试跑验证。靶尺寸 / 距离需匹配 §一 锁定的镜头 FOV。本条目对应 task_breakdown §2 R0.5,具体硬件采购规格见 [`workflow_v1.md`](workflow_v1.md) §10。
 
 ## 七、Round 结构(承袭 traffic-light)
 

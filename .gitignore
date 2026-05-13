@@ -10,7 +10,12 @@ wheels/
 # Virtual environments
 .venv
 
-# Agent tool configs (per-machine local context, not project content)
+# Agent tool configs (per-machine local context, not project content).
+# CLAUDE.md / AGENTS.md / GEMINI.md ARE the source of truth for project
+# instructions per-machine — they are hand-mirrored across the three agent
+# tools (same content, different tool name). When updating, edit all three
+# in lock-step. Public project guidance that should survive git lives in
+# README.md and docs/.
 .claude
 .codex
 .gemini
@@ -23,15 +28,31 @@ graphify-out/
 
 # Calibration captures and outputs
 data/
-runs/
 logs/
 
-# Keep the coverage-gate audit trail tracked (small, text, append-only).
-# These live under runs/_review/ which is otherwise gitignored above.
+# Run artifacts — ignored as a tree, with explicit audit-trail carve-outs below.
+# IMPORTANT: must use `runs/*`, NOT `runs/`. A bare `runs/` excludes the
+# directory entirely, after which negated children CANNOT be re-included
+# (git rule: can't unignore a file if its parent dir is ignored). The
+# `runs/*` form matches direct children only, leaving negations effective.
+runs/*
+
+# Coverage-gate + production-hardening audit trail (small, text, append-only,
+# needed for review). Keep this list synchronized with the audit files
+# referenced in docs/planning/workflow_v1.md §4/§12 and task_breakdown.md §7.
 !runs/_review/
 runs/_review/*
 !runs/_review/ledger.json
 !runs/_review/bypass_log.csv
+!runs/_review/publish_log.csv
+!runs/_review/task_ledger.csv
+!runs/_review/override_audit.csv
+!runs/_review/trigger_audit.csv
+!runs/_review/cron_heartbeat.csv
+!runs/_review/session_health.csv
+!runs/_review/sync_log_summary.csv
+!runs/_review/ocamo_log.csv
+!runs/_review/tier_routing_test.json
 # .gate_override is a one-shot bypass sentinel — never commit it
 runs/_review/.gate_override
 runs/_review/notes/

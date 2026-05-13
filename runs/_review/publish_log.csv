@@ -1,0 +1,5 @@
+timestamp,matrix_id,matrix_kind,baseline_id,sensor_ids,oss_tool,oss_version,publisher_skeleton_version,hmac_key_id,target_path,verdict,reason
+# Atomic publisher audit log (workflow_v1.md §12 Step 5).
+# One row per `scripts/publish_matrix.py` invocation, regardless of pass/fail.
+# verdict ∈ {published, rejected_schema, rejected_anti_stereo, rejected_resolver, rejected_residual, rejected_version_compat, rejected_other}.
+# `hmac_key_id` = key custody record id (workflow §12 + key runbook PH.7); never the key itself.
