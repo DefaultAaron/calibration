@@ -1,0 +1,37 @@
+[project]
+name = "calibration"
+version = "0.1.0"
+description = "Multi-sensor (camera × LiDAR) calibration pipeline for the traffic-light AV stack — integration of mature OSS calibration tools, not from-scratch algorithms."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "opencv-python>=4.11.0.86",
+    "open3d>=0.18.0",
+    "pyyaml>=6.0",
+    "tqdm>=4.67",
+    "matplotlib>=3.8",
+    "jsonschema>=4.20",
+]
+
+[project.optional-dependencies]
+# Camera intrinsics + multi-camera extrinsics via OpenCV-only path
+# (checkerboard / ChArUco). Already covered by core deps; kept as a marker
+# for any future intrinsics-specific extras.
+intrinsics = []
+
+# Camera ↔ LiDAR target-less calibration. direct_visual_lidar_calibration
+# is a system-level C++ install (see docs/ops/); this extra is for the
+# Python-side helpers that drive it.
+camlidar = [
+    "small-gicp>=1.0",
+]
+
+# Kalibr is ROS-based and installs via apt/colcon — kept out of pyproject.
+# See docs/ops/kalibr_setup.md once that path is exercised.
+
+# LiDAR processing extras (point-cloud file formats not covered by open3d).
+lidar = [
+    "laspy>=2.5",
+]

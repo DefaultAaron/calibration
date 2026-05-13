@@ -1,0 +1,57 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+.pytest_cache/
+
+# Virtual environments
+.venv
+
+# Agent tool configs (per-machine local context, not project content)
+.claude
+.codex
+.gemini
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+
+# Graphify knowledge graph output (regenerated; .graphifyignore is committed)
+graphify-out/
+
+# Calibration captures and outputs
+data/
+runs/
+logs/
+
+# Keep the coverage-gate audit trail tracked (small, text, append-only).
+# These live under runs/_review/ which is otherwise gitignored above.
+!runs/_review/
+runs/_review/*
+!runs/_review/ledger.json
+!runs/_review/bypass_log.csv
+# .gate_override is a one-shot bypass sentinel — never commit it
+runs/_review/.gate_override
+runs/_review/notes/
+
+# Vendored OSS calibration repos (added top-level as forks/clones; track in
+# THIRD_PARTY_LICENSES.md). Add specific dirs here as they arrive — keep this
+# list explicit so accidental commits of large vendor trees are obvious.
+# Examples (uncomment when present):
+# kalibr/
+# direct_visual_lidar_calibration/
+# lidar_camera_calibrator/
+# autoware_calibration_tools/
+
+# Jupyter
+.ipynb_checkpoints/
+*.zip
+
+# macOS
+.DS_Store
+
+# Hardware specs (docs/hardware/) — PDFs are tracked deliberately as
+# authoritative reference for sensor specs. Do NOT add *.pdf to this file
+# without first checking docs/hardware/ doesn't depend on it being tracked.

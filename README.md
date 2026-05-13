@@ -1,0 +1,95 @@
+# Calibration
+
+Multi-sensor calibration pipeline for the autonomous-driving stack whose perception component lives at `../traffic-light/`. Outputs feed directly into the detector's inference path (Cam-W / Cam-T intrinsics for undistortion, camera↔LiDAR extrinsics for LiDAR-aided distance GT, fusion ROI masks). Hardware spec, sync protocol, and the calibration archive contract are mirrored from [`../traffic-light/docs/data/r2_data_collection_sop.md`](../traffic-light/docs/data/r2_data_collection_sop.md) — that document is the single source of truth.
+
+## Sensor rig
+
+Cameras (2 per vehicle):
+- **Cam-W** (wide) — 森云 SG3S-ISX031C-GMSL2F (Sony ISX031), 1920×1536 (~2.95 MP), 3.0 µm, HDR + **LFM**, ~38° H-FOV †. Main perception channel; receives the `Cam-N → Cam-W` legacy alias.
+- **Cam-T** (tele) — 森云 SG8S-AR0820C-5300-G2A (OnSemi AR0820), 3840×2160 (~8.3 MP), 2.1 µm, HDR only (**no LFM**), ~10° H-FOV †. Far-distance enhancement; FOV is a strict subset of Cam-W's center cone.
+- **Factory intrinsics**: both cameras store on-board intrinsics (SG3S/SG8S datasheets p.3) readable via a vendor-supplied method. Phase 1 primary path is **read-and-validate factory values**, with OSS recalibration only on validation failure. Details in `docs/planning/calibration_scope.md` §三.
+
+† **R0 open question** — the SOP FOV values (38° / 10°) do not match any public SG3S/SG8S lens variant; actual part-number suffix must be confirmed on physical hardware to lock the distortion model class. See `docs/planning/calibration_scope.md` §一.
+
+LiDAR (3 per vehicle):
+- **M1P** — RoboSense RS-LiDAR-M1P, roof-forward mount, MEMS solid-state, 120° H × 25° V FOV, 0.5–200 m range, 0.2° angular resolution, 10 Hz, PTP+GPS sync. Forward 3D ground-truth channel for distance proxy + depth fusion.
+- **Helios-L / Helios-R** — RoboSense Helios 32 (×2), under left/right mirrors for blind-spot coverage. 32-beam spinning, 360° H, 10 Hz, PTP sync. Geometry-only role for future R3 lateral fusion — not on the critical TL detection path.
+
+Baselines + mounts:
+- `baseline_id = 50mm` — under license plate (low/front mount; one vehicle type).
+- `baseline_id = 250mm` — at roof (high/front mount, co-located with M1P; the other vehicle type).
+- Every **published** matrix carries `baseline_id ∈ {50mm, 250mm}` (factory-intrinsic archive is vehicle-independent and is the one exception — `docs/planning/calibration_scope.md` §二).
+
+Sync: PTP (IEEE 1588), shared domain with all 3 LiDARs and both cameras. Drift target <1 ms; single-frame >5 ms emits `sync_warn`; sustained >100 ms marks the session unusable.
+
+Authoritative per-sensor product manuals live in [`docs/hardware/`](docs/hardware/) (committed to git as binary reference).
+
+**Anti-stereo rule (R2 SOP §339):** Cam-W + Cam-T are heterogeneous (different sensors, focal lengths, pixel pitch) with ≤25 cm baseline — they must NOT be calibrated as a stereo ranging pair. Their joint extrinsic exists for pixel projection alignment, fusion ROI, and co-labeling QA; LiDAR is the 3D ground truth source.
+
+## Scope — three phases
+
+1. **Static / initial calibration** — per-camera intrinsics, per-baseline Cam-W ↔ Cam-T extrinsic (projection use only), camera↔LiDAR extrinsics, time-alignment validation. Target-based on bench / parking lot.
+2. **Motion / online calibration** — drive-time refinement on natural scene features. Only entered once Phase 1 ships per-baseline baselines and a frozen "basis driving segment" exists for regression-checking online improvements against static performance.
+3. **Maintenance recalibration** — drift detection, scheduled re-runs (R2 SOP: monthly + post-intervention), `stale=true` triggers, and the reverse-dependency protocol when extrinsics change (downstream GT may need recompute).
+
+## Principle: integrate, don't reinvent
+
+This project wraps and evaluates **mature open-source calibration tools** rather than writing algorithms from scratch. Candidate stack (final selection per sub-problem is decided by the `oss-tool-vetter` agent using three-way parallel research; see [`docs/planning/calibration_scope.md`](docs/planning/calibration_scope.md) §三):
+
+| Sub-problem | Candidate tools |
+|---|---|
+| Camera intrinsics (per camera) | **Primary:** read + validate vendor-stored factory intrinsics. **Validation / recalibration fallback:** OpenCV `calibrateCamera` (checkerboard / ChArUco), ROS `camera_calibration` / `image_pipeline`, Kalibr `kalibr_calibrate_cameras`, `camodocal` |
+| Cam-W ↔ Cam-T extrinsic (projection only — **not** stereo ranging) | Kalibr multi-cam, `camodocal`. Evaluated inside the Cam-T ⊂ Cam-W center overlap, not the edges |
+| Camera ↔ LiDAR | [`direct_visual_lidar_calibration`](https://github.com/koide3/direct_visual_lidar_calibration) (target-less, NID), Autoware `extrinsic_calibration_manager`, `lidar_camera_calibrator`, `apriltag_ros` (target plumbing) |
+| LiDAR ↔ IMU | Kalibr `imu-camera`, `lidar_align` |
+| LiDAR ↔ LiDAR / point-cloud registration | Open3D, `small_gicp` |
+| Time alignment | Cross-correlation on moving-target frames (R2 SOP §2.4); Kalibr IMU-camera time offset |
+| Online / drift | Autoware online calibrators, `direct_visual_lidar_calibration` online mode |
+
+**License + deployment are hard pre-selection gates** — handled by `oss-tool-vetter` before any tool is selected. AGPL-network-clause and unsupported deployment surfaces disqualify candidates up front; license clearance is not a deferred audit.
+
+Vendored OSS tools land at the top level (gitignored), with the upstream commit + local changes tracked in `THIRD_PARTY_LICENSES.md` — same pattern as traffic-light's `DEIM/`, `yolov13/`, `ByteTrack/`. Acceptable local changes are build glue, format converters, wrappers, seed plumbing, residual-emission hooks; replacing the core algorithm is **not** acceptable (would violate the OSS-first principle — switch tools instead).
+
+## Layout (planned)
+
+```
+calibration/
+├── configs/                     # target boards, sensor profiles, decision rules
+├── scripts/                     # wrappers around OSS calibration tools
+├── components/                  # any first-party glue / format converters
+├── data/                        # raw captures (gitignored)
+├── runs/                        # outputs: matrices + residuals + evidence (gitignored)
+├── docs/
+│   ├── planning/                # round plans (Chinese)
+│   ├── reports/                 # round reports (Chinese, append-only)
+│   ├── integration/             # how matrices flow to ../traffic-light/
+│   └── ops/                     # per-tool setup runbooks
+├── tests/
+└── THIRD_PARTY_LICENSES.md      # upstream commit + local changes per vendored tool
+```
+
+## Environment
+
+```bash
+uv sync                       # base (numpy / scipy / opencv / open3d)
+uv sync --extra camlidar      # + Python-side helpers for camera-LiDAR pipeline
+uv sync --extra lidar         # + LiDAR file format readers (laspy, pypcd)
+```
+
+System-level tools (Kalibr via ROS, Autoware modules, `direct_visual_lidar_calibration` C++ build) install per their own routes — runbooks under `docs/ops/` once each is exercised.
+
+## Relationship to traffic-light
+
+Calibration outputs publish to a **strict contract** mirroring R2 SOP §2.4:
+
+- Authoritative matrix file: `runs/_camera_calib_<baseline>mm.yaml` inside the traffic-light repo (per baseline).
+- Each traffic-light session, at its start, writes `calib/<session_id>.yaml` — a **frozen copy** pointing at the baseline matrix valid at that moment.
+- Reprocessing always references the session-frozen file, **never** the "latest" matrix. This is non-negotiable.
+- Freshness: a published matrix expires when either of the kind-appropriate windows lapses — `freshness_until` (`project_recal` intrinsics + all extrinsics) or `validation_freshness_until` (`vendor_factory` intrinsics, which require monthly re-validation, not re-estimation). Pre-drive RMS >2 px also marks the session's calib `stale=true`. Factory intrinsic archive itself does not expire — only its in-project validation does. Full semantics in [`docs/planning/calibration_scope.md`](docs/planning/calibration_scope.md) §二.
+- Matrix files come in two artifact types with different schemas — **factory intrinsic archive** (immutable vendor snapshot; no `baseline_id` / `freshness_until`) vs **published matrix** (per-baseline; with kind-conditional required fields and a freshness model that differs between `vendor_factory` and `project_recal` intrinsic sources). Full schema and conditional-required tables in [`docs/planning/calibration_scope.md`](docs/planning/calibration_scope.md) §二; README does not duplicate field lists to avoid drift.
+- **Reverse dependency:** when calibration publishes new extrinsics, traffic-light's existing LiDAR-aided distance GT may go stale. The decision on which sessions / labels / evaluations to recompute lives in `docs/integration/extrinsic_change_protocol.md` (to be drafted in R0); changes are surfaced in any report that publishes new extrinsics.
+
+## Documentation
+
+- [`docs/planning/calibration_scope.md`](docs/planning/calibration_scope.md) — initial scope, phase breakdown, candidate-tool table, round-zero questions.
+- Round plans + reports land under `docs/planning/` and `docs/reports/` as work proceeds.
