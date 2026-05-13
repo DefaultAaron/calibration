@@ -11,12 +11,22 @@ Conventions:
 
 ## §1 Python packages (uv-managed)
 
-Already declared in `pyproject.toml`; run from `<calibration-repo>`:
+Already declared in `pyproject.toml`; run from `<calibration-repo>`.
+
+**Important:** `uv sync` is destructive on extras — running it with one `--extra` removes any extras you previously installed but didn't repeat. To install both `camlidar` and `lidar` together, pass both flags in the same command (or use `--all-extras`). Running them sequentially will leave you with only the most recent extra active.
 
 ```bash
-uv sync                    # base
-uv sync --extra camlidar   # + small-gicp
-uv sync --extra lidar      # + laspy
+uv sync                                    # base only
+uv sync --extra camlidar --extra lidar     # base + small-gicp + laspy (recommended)
+# OR
+uv sync --all-extras                       # base + every optional extra
+```
+
+Use a single-extra form only when you intentionally want to drop the others:
+
+```bash
+uv sync --extra camlidar   # base + small-gicp (removes laspy if previously installed)
+uv sync --extra lidar      # base + laspy        (removes small-gicp if previously installed)
 ```
 
 - [ ] **numpy** — base
@@ -167,7 +177,7 @@ Minimum needed to close each Gate. Each item below is a *summary* checkbox — d
 
 **Gate A (5 items, blocks Phase 1a / Phase 2 entry):**
 
-- [ ] §1 Python deps installed (`uv sync` succeeds)
+- [ ] §1 Python deps installed (`uv sync --extra camlidar --extra lidar` succeeds; or `uv sync --all-extras`)
 - [ ] §2.1 Kalibr cloned + bench Docker build verified
 - [ ] §4 Senyun SDK obtained (closes R0.2)
 - [ ] §4 RoboSense rslidar_sdk cloned (for capture pipeline)

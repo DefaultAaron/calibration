@@ -76,10 +76,12 @@ Only `[present]` entries currently exist. `[planned]` items are tracked as R0 de
 ## Environment
 
 ```bash
-uv sync                       # base (numpy / scipy / opencv / open3d)
-uv sync --extra camlidar      # + Python-side helpers for camera-LiDAR pipeline
-uv sync --extra lidar         # + LiDAR file format readers (laspy, pypcd)
+uv sync                                    # base (numpy / scipy / opencv / open3d)
+uv sync --extra camlidar --extra lidar     # + small-gicp (camera↔LiDAR helpers) + laspy (LAS/LAZ reader)
+# OR: uv sync --all-extras
 ```
+
+`uv sync` removes any extras not listed in the current invocation — pass both `--extra` flags in the same command (or use `--all-extras`), not back-to-back. See [`docs/ops/dependencies.md`](docs/ops/dependencies.md) §1 for the full inventory and acquisition checklist.
 
 System-level tools (Kalibr via ROS, Autoware modules, `direct_visual_lidar_calibration` C++ build) install per their own routes — runbooks under `docs/ops/` once each is exercised.
 
