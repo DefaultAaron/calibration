@@ -43,32 +43,47 @@
 
 ## §3 三阶段无缝工作流
 
-### Phase 1 — 静态初始标定 (执行顺序 critical;每步输出 feed 下一步)
+### Phase 1 — 静态初始标定
+
+Phase 1 拆为 **1a(REQUIRED,门禁 Phase 2)** + **1b(BEST PRACTICE,并行,**不**门禁 Phase 2)**;详 [`task_breakdown.md`](task_breakdown.md) §1 gating rules + §3 + §4。
+
+#### Phase 1a — REQUIRED(门禁 Phase 2 进入)
 
 ```
-0. R0 阻断项 closure(§9 六个 hard prerequisites)
-1. Factory intrinsics 读取(Cam-W, Cam-T)→ factory_intrinsic_archive
-2. Factory intrinsics 验证(OpenCV ChArUco + 重投影)
-   通过 → published_matrix intrinsic_source=vendor_factory
-   失败 → fallback recalibration → intrinsic_source=project_recal
-3. Cam-W ↔ Cam-T extrinsic (per baseline 50mm + 250mm 各一份)
-   Kalibr multi-cam,Cam-T center cone 评估
-4. Cam-W ↔ M1P extrinsic (per baseline) — target-based + retro AprilTag
-5. Cam-T ↔ M1P extrinsic (per baseline) — target-based,far/large tag (§10)
-6. M1P ↔ Helios-L, M1P ↔ Helios-R — small_gicp 多车位
-7. Helios-L ↔ Helios-R — 经 M1P chain 派生(闭环验证)
-8. Cam ↔ Helios — 经 rig tree 派生(闭环验证)
-9. Time-alignment validation(5 分钟跑动 target segment)
-10. 通过 §12 atomic publisher 发布所有矩阵到 traffic-light
+0.  R0 阻断项 closure(§9 六个 hard prerequisites)
+1.  Factory intrinsics 读取(Cam-W, Cam-T)→ factory_intrinsic_archive
+2.  Factory intrinsics 验证(OpenCV ChArUco + 重投影)
+       通过 → published_matrix intrinsic_source=vendor_factory
+       失败 → fallback recalibration → intrinsic_source=project_recal
+3.  Cam-W ↔ Cam-T projection-only extrinsic (per baseline 50mm + 250mm 各一份)
+       Kalibr multi-cam,Cam-T center cone 评估
+4a. M1P ↔ Helios-L, M1P ↔ Helios-R — small_gicp 多车位
+5a. Helios-L ↔ Helios-R — 经 M1P chain 派生(闭环验证)
+6a. Time-alignment validation(5 分钟跑动 target segment)
+7a. 通过 §12 atomic publisher 发布 1a 矩阵到 traffic-light
 ```
+
+**1a 完成 → Phase 2 可进入**(degraded mode 允许:无 fusion,无 OCaMo,仅 cam-only 与 LiDAR-only 路径活跃)。
+
+#### Phase 1b — BEST PRACTICE(parallel,**不**门禁 Phase 2)
+
+```
+4b. Cam-W ↔ M1P extrinsic (per baseline) — target-based + retro AprilTag(§10 pilot gate)
+5b. Cam-T ↔ M1P extrinsic (per baseline) — target-based,far/large tag (§10)
+6b. Cam ↔ Helios — 经 rig tree 派生(闭环验证)
+7b. 1b 矩阵通过 §12 atomic publisher 发布;每完成一组逐项启用 fusion / OCaMo / LiDAR-aided 距离 GT 能力
+```
+
+**1b 完成度逐级解锁** fusion 与 OCaMo monitoring(详 [`task_breakdown.md`](task_breakdown.md) §4)。**1b 不门禁任何下游阶段**;1a 发布的矩阵已足以让 cam-only / LiDAR-only 路径部署。
 
 每步产出 `matrix YAML + residuals.json + provenance.yaml + 完整 consumes chain`。
 
 ### Phase 2 — 运动 / 在线 (前置条件)
 
-- Phase 1 ≥ 1 baseline 已发布
+- **Phase 1a 完成**(camera 标定 + LiDAR 标定 + 时序对齐 REQUIRED)→ 详 [`task_breakdown.md`](task_breakdown.md) §1 gating rules
+- **Phase 1b cross-calibration 不门禁 Phase 2 进入**(degraded mode 允许);OCaMo 部署需 1b.X.M1P 至少一组完成,无 cross-cal baseline 时 OCaMo 不部署
 - "基准行驶段"(basis driving segment)冻结:10-20 min,urban gantries/façades,变速 + 转弯,无雨 / dusk PWM
-- OCaMo 部署读取 published matrix 作为 ground truth
+- OCaMo 部署读取 published matrix 作为 ground truth(仅 1b.X.M1P 完成后)
 
 OCaMo + LTO 持续监控 LiDAR↔camera extrinsic。输出:残差时序 + rotational drift delta + monitoring certificate (valid / drift-detected / abrupt-decal)。
 
@@ -159,10 +174,13 @@ ptp_sample_source = sync_log.csv   # 1 Hz minimum
 ptp_p99_window    = full drive_id   # NOT rolling
 clean_drive       = drive_id with:
                       - no OCaMo drift signal above drift_soft_threshold
+                        (TRIVIALLY TRUE if OCaMo not deployed — i.e., 1b.X.M1P not yet completed)
                       - no PTP trigger
                       - no pre-drive RMS violation (≤2px angular-normalized)
                       - drive ≥ min_valid_drive
 ```
+
+**Degraded mode predicates**(无 1b cross-cal): `ocamo_drift_consecutive` trigger marked **not-applicable** in `trigger_audit.csv`; remaining triggers (`pre_drive_rms` / `ptp_persistent` / `mechanical_intervention` / `scheduled_monthly`) 单独可工作。`clean_drive` 的 OCaMo 子句 trivially true。Phase 3 reduced capability:仅 Tier 3 (recalibration) + Tier 4 (GT recompute) 触发器活跃;Tier 1-2 (OCaMo-driven monitor + DVLC target-less recheck) 不可用直至 1b.X.M1P 至少一组完成。
 
 ### Recalibration Trigger Coverage Guarantee
 

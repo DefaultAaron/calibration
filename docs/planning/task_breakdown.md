@@ -1,0 +1,243 @@
+# 标定项目任务分解 (task_breakdown.md)
+
+将 [`workflow_v1.md`](workflow_v1.md) 的 AGREED 计划分解为可独立推进的任务,明确**门禁规则**:
+
+> **核心范围决策**:
+> - **相机标定**(intrinsics + Cam-W↔Cam-T projection extrinsic)= **REQUIRED**,门禁进入下一阶段
+> - **LiDAR 标定**(LiDAR-LiDAR rig tree: M1P + 2× Helios 32)= **REQUIRED**,门禁进入下一阶段
+> - **跨模态标定**(Cam ↔ LiDAR)= **BEST PRACTICE**,**不**门禁下一阶段;并行推进,完成后启用 fusion / OCaMo / 距离 GT 等增强能力
+
+## §1 门禁规则总览
+
+```
+R0 (6 prerequisites)                          —— blocks ALL Phase 1 execution
+   ↓
+Phase 1a (REQUIRED)                           —— blocks Phase 2 entry
+   ├── 1a.C  Camera calibration  (cam intrinsics + Cam-W↔Cam-T projection extrinsic)
+   ├── 1a.L  LiDAR calibration   (multi-LiDAR rig tree: M1P + 2× Helios 32)
+   └── 1a.T  Time alignment validation
+   ↓                                          ↘
+Phase 2 (entered after 1a)                     Phase 1b (BEST PRACTICE, parallel)
+   ├── camera-only / LiDAR-only monitoring     ├── 1b.X  Cam ↔ LiDAR extrinsics
+   └── degraded fusion off                     └── 1b.Y  Rig tree closure validation
+   ↓                                          ↙
+Phase 3 (after 1a + Phase 2 baseline)         When 1b completes → Phase 2 fusion-aware monitoring (OCaMo) enabled
+   └── trigger-driven maintenance
+```
+
+**关键含义**: Phase 2 / Phase 3 / 部署可以在没有 cross-calibration 的情况下进行,代价是 fusion / LiDAR-aided 距离 GT / OCaMo monitoring 不可用。Cross-calibration 完成后这些能力**逐项启用**,无需重新进入 Phase 1。
+
+## §2 R0 阻断项(必须 closure)
+
+| # | 阻断项 | 影响范围 | 状态 |
+|---|---|---|---|
+| R0.1 | 镜头变体 / FOV 实物确认 | 1a.C, 1b.X (锁定畸变模型类) | 待办 |
+| R0.2 | Vendor intrinsic 读取方法 + ISP-in-flight 澄清 | 1a.C(factory-intrinsic 主路径) | 待办 |
+| R0.3 | ROS 发行版 + bench vs on-vehicle 部署拆分 | 1a.L, 1b.X(DVLC / small_gicp / Open3D aarch64 path) | 待办 |
+| R0.4 | GPL-3.0 工具法律立场 | 1b.X(TIER IV CalibrationTools bench 使用?) | 待办 |
+| R0.5 | Reflective AprilTag / ChArUco 靶硬件 | 1b.X(Cam-T↔M1P 0.5m×0.5m retroreflective; §10) | 待办 |
+| R0.6 | 车辆 CAD / mount survey | 1a.L, 1b.X(初始 extrinsic priors) | 待办 — **已知**:50mm 牌照下,250mm 车顶,M1P 车顶前向,Helios-L/R 后视镜下盲区 |
+
+## §3 Phase 1a — REQUIRED(门禁 Phase 2)
+
+### 1a.C 相机标定(blocks Phase 2)
+
+按 baseline 各跑一次(50mm + 250mm 各一套);两套结果独立。
+
+#### 1a.C.intrinsic — Cam-W + Cam-T 内参
+
+| 子任务 | 工具 | 产出 | 通过判据 |
+|---|---|---|---|
+| 1a.C.W1 — Cam-W 工厂内参读取 + archive | Vendor read API → factory_intrinsic_archive | `runs/intrinsic/factory_intrinsics/<cam_w_serial>.yaml` | YAML schema valid;`spec_artifact_hash` logged |
+| 1a.C.W2 — Cam-W 工厂内参验证 | OpenCV ChArUco + fixed-intrinsic 重投影 | `runs/intrinsic/cam_w_<run_id>/residuals.json` + published_matrix | Angular residual P95 < 0.5px @ 1920×1536 native;train/holdout split;holdout RMS ≤ 1.5× train RMS |
+| 1a.C.W3 — Cam-W 重标定 fallback | OpenCV `calibrateCamera` (radtan;or camodocal if fisheye/omni per R0.1) | published_matrix `intrinsic_source=project_recal` | 同上 + recal_reason 字段必填 |
+| 1a.C.T1 — Cam-T 工厂内参读取 + archive | 同 W1 | `runs/intrinsic/factory_intrinsics/<cam_t_serial>.yaml` | 同 W1 |
+| 1a.C.T2 — Cam-T 工厂内参验证 | OpenCV ChArUco @ 3840×2160 高分辨率调参 | 同 W2 | 同 W2 @ 3840×2160 native;**仅白天 / 连续光源** (no LFM) |
+| 1a.C.T3 — Cam-T 重标定 fallback | 同 W3,but high-res tuned | 同 W3 | 同 W3 |
+
+**1a.C.intrinsic 门禁**:`(W2 OR W3) AND (T2 OR T3)` 通过。
+
+#### 1a.C.extrinsic — Cam-W ↔ Cam-T projection-only(per baseline)
+
+| 子任务 | 工具 | 产出 | 通过判据 |
+|---|---|---|---|
+| 1a.C.X.50.1 — 50mm baseline Kalibr multi-cam 采集 | Kalibr multi-cam,共视 ChArUco | `runs/cam_to_cam_50mm/<run_id>/` | Capture diversity:Cam-T center cone 内 ≥10 共视靶位置 |
+| 1a.C.X.50.2 — 50mm baseline extrinsic 估算 | Kalibr → wrapper `kalibr_to_matrix.py` strip stereo artifacts | `matrix_kind: cam_cam_projection_extrinsic` published | Projection residual P95 < 1px (median <0.5px) **inside Cam-T center cone**;边缘外推不计 |
+| 1a.C.X.50.3 — Anti-stereo guard 验证 | `tests/test_anti_stereo_ast.py` + schema validator | CI green | `usage_contract: projection_only` present;无 stereo 字段;AST scanner 无 violation |
+| 1a.C.X.250.{1,2,3} — 250mm baseline 同上 | 同上 | 独立 published matrix | 同上 |
+
+**1a.C.extrinsic 门禁**:50mm 套 AND 250mm 套都通过(若车队只有单一基线,只要该套通过)。
+
+#### 1a.C 总门禁
+
+`1a.C.intrinsic` AND `1a.C.extrinsic` 全部通过 → 相机标定完成,该 baseline 的 cam-only 路径可部署。
+
+### 1a.L LiDAR 标定(blocks Phase 2)
+
+LiDAR 厂家通常出厂校准 intrinsics(beam angle correction / timing offset / intensity);本项目主要做**多 LiDAR rig tree extrinsic**。
+
+| 子任务 | 工具 | 产出 | 通过判据 |
+|---|---|---|---|
+| 1a.L.1 — M1P ↔ Helios-L 注册 | `small_gicp` GICP/VGICP 在 plane-rich 场景多车位 | `matrix_kind: lidar_to_lidar` published | ICP fitness > threshold(R0 实测定);round-trip 残差 P95 < 2cm |
+| 1a.L.2 — M1P ↔ Helios-R 注册 | 同上 | 同上 | 同上 |
+| 1a.L.3 — Helios-L ↔ Helios-R 链式派生 | M1P chain composition + 闭环验证 | published_matrix(derived) | 闭环验证:Helios-L → M1P → Helios-R round-trip residual < 3cm;**禁止**直接 ICP 估算 (使用闭环 check) |
+| 1a.L.4 — Rig tree 闭环验证 | 自研 closure check | `runs/lidar_to_lidar/<run_id>/closure_report.md` | 已知 target 在 M1P + Helios-L + Helios-R 三视下投影一致性 < threshold |
+
+**1a.L 总门禁**:1a.L.1 AND 1a.L.2 AND 1a.L.3 AND 1a.L.4 通过。
+
+### 1a.T 时序对齐验证(blocks Phase 2)
+
+| 子任务 | 工具 | 产出 | 通过判据 |
+|---|---|---|---|
+| 1a.T.1 — PTP 基线静态 5 分钟 | sync_log.csv analyzer | `runs/time_alignment/<run_id>/ptp_baseline.json` | P99 < 1ms;max < 5ms;max consecutive streak < 3 frames |
+| 1a.T.2 — 跑动 target 互相关 | OpenCV feature track cross-correlation on 5-min moving segment | `runs/time_alignment/<run_id>/xcorr_report.json` | 时延 < 30ms;通过 §7 残差 schema |
+| 1a.T.3 — 时序对齐 published matrix | 自研 wrapper | `matrix_kind: time_offset` published | Schema valid;sensor_id list present |
+
+**1a.T 总门禁**:1a.T.1 AND 1a.T.2 AND 1a.T.3 通过。
+
+### Phase 1a 总门禁(Phase 2 进入条件)
+
+```
+Phase 1a complete = 1a.C complete AND 1a.L complete AND 1a.T complete
+                  AND all matrices through atomic publisher (§12)
+                  AND audit logs (publish_log.csv, ledger.json) up to date
+```
+
+## §4 Phase 1b — BEST PRACTICE(parallel,**不**门禁 Phase 2)
+
+Cross-calibration 提供 fusion / LiDAR-aided 距离 GT / OCaMo drift monitoring 等能力。Phase 1a 完成后可立即推进 Phase 2(degraded mode without cross-cal);1b 子任务**逐项**完成即逐项启用对应能力。
+
+### 1b.X.M1P — Cam ↔ M1P extrinsic(per baseline)
+
+| 子任务 | 工具 | 产出 | 通过判据 | 启用能力 |
+|---|---|---|---|---|
+| 1b.X.M1P.50.W — 50mm Cam-W ↔ M1P | Target-based OpenCV + retro AprilTag(§10 pilot gate 必须先通过) | `matrix_kind: cam_to_lidar` published | LiDAR 点投影到 Cam-W 中位 px err < 2px @ 5-30m | 50mm 车型 Cam-W ↔ M1P fusion |
+| 1b.X.M1P.50.T — 50mm Cam-T ↔ M1P | 同上,large/far tag per §10 spec | 同上 | 同上 + 必填 DVLC target-less held-out cross-check | 50mm 车型 Cam-T ↔ M1P fusion(远距 TL 距离 GT) |
+| 1b.X.M1P.250.{W,T} — 250mm 同上 | 同上 | 同上 | 同上 | 250mm 车型对应 fusion |
+
+### 1b.X.Helios — Cam ↔ Helios 派生 + 闭环
+
+**禁止直接标定** Cam ↔ Helios(under-mirror mount,无前向 cam 重叠)。通过 rig tree 派生:
+
+```
+T_cam_helios_L = T_cam_M1P @ T_M1P_helios_L
+T_cam_helios_R = T_cam_M1P @ T_M1P_helios_R
+```
+
+| 子任务 | 产出 | 通过判据 | 启用能力 |
+|---|---|---|---|
+| 1b.X.Helios.derive | published_matrix(链式派生,在 provenance.consumes 中显式标 `derived_from`) | rig tree 闭环验证:held-out 场景已知 target 同时被 cam + Helios 见到 → 链式投影误差 < threshold | 横向 / barrier fusion(R3 候选) |
+| 1b.X.Helios.closure | `runs/cam_to_lidar/<run_id>/closure_report.md` | Cam-W → M1P → Helios-L round-trip projection residual 在 fusion ROI 内 < 5px | 启用横向 fusion 评估 |
+
+### 1b 完成度逐级解锁
+
+| 完成 1b 子集 | 解锁能力 |
+|---|---|
+| 1b.X.M1P.50.W | 50mm 车型 Cam-W ↔ M1P 深度融合;LiDAR-aided 距离 GT(R2 dataset enhancement) |
+| 1b.X.M1P.50.T | 50mm 车型 远距 TL 距离 GT |
+| 1b.X.M1P.50.{W,T} 都完成 | 50mm 车型 完整 fusion;OCaMo 50mm 部署可启用 |
+| 全部 1b 完成 | 完整 cross-calibration;Phase 2 fusion-aware monitoring;R3 横向 fusion 可启动 |
+
+**没有任何 1b 完成时**:Phase 2 可进入,但 OCaMo 不可部署(无 baseline);系统运行在 camera-only + LiDAR-only 模式,fusion 关闭。
+
+### Phase 3 reduced capability without 1b
+
+`ocamo_drift_consecutive` 触发器 inert(标 `not_applicable` in `trigger_audit.csv`)。Tier 1-2 (OCaMo-driven monitor + DVLC target-less recheck) **不可用**;Tier 2 abbreviated recheck 路径需要 cam-LiDAR baseline,无 baseline 时 demotes 到直接 Tier 3 (full recalibration)。剩余活跃触发器:`pre_drive_rms` / `ptp_persistent` / `mechanical_intervention` / `scheduled_monthly`。每完成一组 1b.X.M1P 即逐项恢复相应 Tier 1-2 能力。
+
+### Traffic-light 下游 degraded consumer contract
+
+无 cam-LiDAR cross-calibration 时,traffic-light `inference/` 的 LiDAR-aided 距离 GT 路径**不可用**。Degraded contract 由 R0 deliverable `docs/integration/extrinsic_change_protocol.md` 定义(待写);要点占位:
+
+- traffic-light session 启动时检测 cross-cal 矩阵存在;不存在 → `distance_gt_mode = camera_only`(仅相机几何先验,无 LiDAR fusion)
+- traffic-light R2 dataset 在 1b 完成前不能生成 LiDAR-aided 距离 GT 标签;手工 / 几何先验距离 GT 作 fallback
+- 1b 完成后通过 extrinsic_change_protocol 触发 R2 dataset GT 重算(R3 候选)
+
+## §5 Phase 2 — Online(degraded-mode entry 允许)
+
+| 子任务 | 前置条件 | 工具 | 产出 |
+|---|---|---|---|
+| 2.1 Basis driving segment 冻结 | 1a 完成 | 标准行驶段录制(10-20 min,urban gantries,变速 + 转弯) | `runs/_basis_segment/<id>/` |
+| 2.2 OCaMo + LTO 部署 | **1b.X.M1P 至少一组完成**(无 cross-cal baseline 则 OCaMo 不部署) | OCaMo runtime monitor | `runs/_review/ocamo_log.csv` |
+| 2.3 Drift threshold 校准 | 2.2 | 跑 N 个 basis 段,统计 nominal drift signal 分布 → 设 `drift_soft_threshold` / `drift_hard_threshold` | 写入 `configs/ocamo_thresholds.yaml` |
+| 2.4 Severity tier dry run | 2.3 | 注入合成 drift 验证 Tier 1/2 routing | `runs/_review/tier_routing_test.json` |
+
+**Phase 2 degraded entry rule**: 1a 完成即可进入 2.1;2.2-2.4 待 1b.X.M1P 至少一组完成后启用。
+
+## §6 Phase 3 — Maintenance(after 1a + Phase 2 baseline)
+
+| 子任务 | 前置条件 | 工具 | 产出 |
+|---|---|---|---|
+| 3.1 Trigger coverage audit cron | 1a + 2.1 | `scripts/audit_trigger_coverage.py` daily | `runs/_review/trigger_audit.csv` + `cron_heartbeat.csv` |
+| 3.2 Recalibration runbook | 1a 全套通过一遍 | 文档化 abbreviated capture protocol(§6 of workflow_v1.md) | `docs/ops/recalibration_runbook.md` |
+| 3.3 Extrinsic change protocol | 1a + 任何 1b 完成 | 与 traffic-light maintainer(本人)对齐 | `docs/integration/extrinsic_change_protocol.md` |
+| 3.4 Maintenance schedule(cron) | 3.1 + 3.2 | scheduled_monthly cron deployment | per-baseline cron 配置 |
+
+## §7 Production Hardening(parallel,ongoing,任何阶段都可并行推进)
+
+| 子任务 | 前置条件 | 产出 |
+|---|---|---|
+| PH.1 Atomic publisher(HMAC-SHA256) | R0.3 决定 secret store | `scripts/publish_matrix.py` + key custody runbook |
+| PH.2 Anti-stereo AST scanner | 1a.C.extrinsic 任一 run published | `tests/test_anti_stereo_ast.py` + lint variant |
+| PH.3 Manifest resolver | 1a 任一 matrix published | `scripts/manifest_resolver.py` + override schema enforcement |
+| PH.4 Cross-repo contract tests | PH.1 + PH.3 deployed | `.github/workflows/cross_repo_smoke.yml` in both repos |
+| PH.5 Schema versioning + migration ceremony | R0 后任何 schema 改动 | `docs/integration/schema_versioning.md` + `scripts/migrate_schema.py` |
+| PH.6 Override review checklist | PH.3 | `docs/ops/override_review_checklist.md` |
+| PH.7 Publication key runbook | PH.1 | `docs/ops/publication_key_runbook.md` + `docs/ops/key_rotation_history.md` |
+
+PH 任务对 stage 推进**不门禁**,但每次 published_matrix 流转必须经过 PH.1 / PH.3。早期 R0/R1 可允许 PH.1 + PH.3 以最小可行版本运行(skeleton publisher + skeleton resolver),之后逐步加固。
+
+## §8 R0/R1 推进建议节奏
+
+R0(closure-only):
+
+```
+Day 0-3   : R0.1 镜头变体确认 + R0.2 vendor read method 对齐  (PARALLEL)
+Day 3-7   : R0.3 ROS distro + R0.4 GPL legal stance        (PARALLEL)
+Day 7-10  : R0.5 retroreflective target 采购 + R0.6 CAD survey  (PARALLEL)
+Day 10    : R0 closure review + Phase 1 启动判定
+```
+
+R1(Phase 1a 主路径):
+
+```
+Week 1    : 1a.C.intrinsic(4 个 factory read + validate;并行 Cam-W / Cam-T)
+Week 2    : 1a.C.extrinsic(50mm + 250mm Kalibr 各一轮)+ PH.1/PH.3 skeleton
+Week 3    : 1a.L 多 LiDAR 注册(small_gicp;3 个 LiDAR rig tree)
+Week 4    : 1a.T 时序对齐 + Phase 1a closure review
+```
+
+R1 末 → Phase 2 启动准备(2.1 basis segment 录制);1b 并行启动(无 baseline 阻断)。
+
+R2+(per round 节奏对齐 traffic-light R2 SOP):
+
+```
+R2.1      : 1b.X.M1P.50.W(50mm 车型 Cam-W ↔ M1P 首发)→ OCaMo 50mm 启用
+R2.2      : 1b.X.M1P.50.T  → 50mm 完整 cross-cal
+R2.3      : 1b.X.M1P.250.{W,T} → 250mm 完整 cross-cal
+R3+       : 1b.X.Helios derivation + 横向 fusion
+```
+
+## §9 任务追踪建议
+
+每个原子任务一个 ledger entry(`runs/_review/task_ledger.csv`,tracked):
+
+```csv
+task_id,owner,started_at,completed_at,status,run_id,verdict,notes
+1a.C.W2,<email>,2026-06-01,2026-06-03,completed,intrinsic/cam_w_20260601-001,pass,
+1a.C.X.50.1,<email>,2026-06-03,,in_progress,cam_to_cam_50mm/20260603-001,,kalibr capture round 1
+```
+
+Phase 1a closure 检查脚本:`scripts/check_phase_1a_closure.py` — 扫描 ledger,确认所有 REQUIRED 任务 `verdict=pass`,所有 published_matrix 通过 atomic publisher。
+
+## 附录 — 与 workflow_v1.md 的差异
+
+本文档新增的 **gating refinement**(用户 2026-05-13 决定):
+
+| workflow_v1.md 原状 | 本文档 refinement |
+|---|---|
+| §3 Phase 1 step 4-8(cam ↔ M1P, cam ↔ Helios)是 sequential pipeline | 拆为 1a(required:intrinsic + cam-cam + LiDAR-LiDAR + time)+ 1b(best-practice:cam-LiDAR) |
+| §3 Phase 2 preconditions:"Phase 1 baselines 已发布"(implicit ALL) | Phase 2 进入只需 1a 完成;OCaMo 启用需 1b.X.M1P 至少一组 |
+| §5 OCaMo monitor 假设 cam-LiDAR 已发布 | 显式 fallback:无 cross-cal 时 OCaMo 不部署;degraded mode |
+| §6 abbreviated capture 默认包含全 1a+1b 子集 | abbreviated 区分:1a tier 3 recheck vs 1b tier 3 recheck;1b 失败不门禁 1a session 发布 |
+
+workflow_v1.md §3 与 §5 已同步更新以反映 1a/1b gating split(Phase 1 拆分 + degraded-mode predicates);本文档与之互补,作为执行层任务分解。两文档交叉引用一致。
