@@ -131,13 +131,13 @@
 - 否(被错引 / 被遗漏关键证据 / 被曲解)→ `VERDICT: REVISE — <被错引点>`,**且必须**指向具体调研段落。
 - Researcher **无权**否决最终结论本身(那是 conflictor + 用户的职责);否则任何研究分歧都会卡死循环。
 
-**3. Stage 3 → Stage 1 回退的计数**
+**3. 阶段 3 → 阶段 1 回退的计数**
 
-Stage 3 researcher REVISE 引发的回退算**新的循环轮次**(不是免费修订),计入 5 轮上限。理由:阶段 3 的反馈往往触发实质改动(改证据引用 → 改论证 → 改结论),conflictor 必须重新评审。
+阶段 3 researcher 给出 REVISE 引发的回退算**新一轮循环**(不是免费修订),计入 5 轮上限。理由:阶段 3 的反馈往往触发实质改动(改证据引用 → 改论证 → 改结论),conflictor 必须重新评审。
 
 **4. AGREED 的最小有效内容**
 
-Conflictor / researcher 输出 `VERDICT: AGREED` 必须**附带至少一行说明**——验证过的关键点、仍存在的 MINOR(非阻塞)备注、或"无异议"明文。空 AGREED(只有 VERDICT 行)视为格式违例,等同 REVISE,要求重发。
+Conflictor / researcher 输出 `VERDICT: AGREED` 必须**附带至少一行说明** —— 验证过的关键点、仍存在的 MINOR(非阻塞)备注、或"无异议"明文。**空 AGREED**(只有 `VERDICT:` 一行)视为格式违例,等同 REVISE,要求重发。
 
 **5. 同一类反复发现的诊断**
 

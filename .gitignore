@@ -60,11 +60,22 @@ runs/_review/notes/
 # Vendored OSS calibration repos (added top-level as forks/clones; track in
 # THIRD_PARTY_LICENSES.md). Add specific dirs here as they arrive — keep this
 # list explicit so accidental commits of large vendor trees are obvious.
-# Examples (uncomment when present):
-# kalibr/
-# direct_visual_lidar_calibration/
+kalibr/
+direct_visual_lidar_calibration/
+camodocal/
+apriltag_ros/
+CalibrationTools/
+SensorsCalibration/
+apollo/
+# Add more as they land:
 # lidar_camera_calibrator/
 # autoware_calibration_tools/
+# OCaMo/
+
+# Factory intrinsic raw downloads — landing zone for vendor I2C dumps
+# (raw .txt, pre-conversion). Canonical YAML archives live under
+# runs/intrinsic/factory_intrinsics/ (also gitignored via runs/* rule).
+calibrations/
 
 # Jupyter
 .ipynb_checkpoints/

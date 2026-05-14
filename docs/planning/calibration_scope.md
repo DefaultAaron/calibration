@@ -2,58 +2,92 @@
 
 种子计划文档。本项目为 `../traffic-light/` 自动驾驶感知栈的多传感器标定流水线,目标是从初始静态标定打通到运动标定与维护性重标定,**全程采用成熟开源标定工具的集成与封装,不从零造轮子**。
 
-> 所有传感器硬件、同步、标定档归档、freshness 规则的**唯一权威**是 [`../traffic-light/docs/data/r2_data_collection_sop.md`](../../../traffic-light/docs/data/r2_data_collection_sop.md)(下称 R2 SOP)。本文档发现任何与 R2 SOP 不符之处,**以 R2 SOP 为准**,并提交修订 PR 同步本文档。
+> **R2 SOP 权威范围**:同步、采集、freshness、标定档归档、cadence 规则的**唯一权威**是 [`../traffic-light/docs/data/r2_data_collection_sop.md`](../../../traffic-light/docs/data/r2_data_collection_sop.md)(下称 R2 SOP);冲突时以 R2 SOP 为准并提交修订 PR 同步本文档。**例外(2026-05-14 起,直到 SOP §2.1 修订)**:**相机识别(model / 分辨率 / 镜头变体 / LFM 存在性 / 像元)** 由本文档 §一 + `CLAUDE.md` + `docs/hardware/camera/README.md` 三处权威 —— R2 SOP §2.1 已知错误描述 Cam-W 为 SG3S-ISX031C(1920×1536 / 38°),实际生产 rig 为两只 SG8S-AR0820C(详 §一)。其他所有内容 R2 SOP 仍然为准。
 
 ## 一、传感器配置
 
 **权威源**:相机/LiDAR 详规以 [`docs/hardware/`](../hardware/) 下的产品手册 PDF 为准;同步、采集、freshness、归档规则以 [`../../../traffic-light/docs/data/r2_data_collection_sop.md`](../../../traffic-light/docs/data/r2_data_collection_sop.md) 为准。本节为运营摘要,**不替代源文档**。
 
-### 异构双相机(必须分别标定,**禁止**作为 stereo 测距对)
+### 同型号 + 异镜头双相机(必须分别标定,**禁止**作为 stereo 测距对)
 
-| 通道 | 模组型号 | 传感器 / ISP | 分辨率 | 像元 | 曝光特性 | 水平 FOV(R2 SOP) | 输出 / 接口 | 外形 / 防护 |
+| 通道 | 模组型号 | 传感器 / ISP | 分辨率 | 像元 | 曝光特性 | 镜头变体(实测 H-FOV) | 输出 / 接口 | 外形 / 防护 |
 |---|---|---|---|---|---|---|---|---|
-| **Cam-W**(wide) | 森云 SG3S-ISX031C-GMSL2F | Sony ISX031 + built-in ISP | 1920×1536(≈2.95 MP) @ 30 fps | 3.0 µm | HDR + **LFM** | ~38° | YUV422@8bit / GMSL2(Max96717F,3 Gbps)/ Fakra Z | 25×25×18.6 mm,<50 g,IP67,-40~85°C |
-| **Cam-T**(tele) | 森云 SG8S-AR0820C-5300-G2A | OnSemi AR0820 + GW5300 ISP | 3840×2160(≈8.3 MP) @ 30 fps | 2.1 µm | HDR only(**no LFM**) | ~10° | YUV422@8bit / GMSL2(Max9295A,6 Gbps)/ Fakra Z | 30×30×22.57 mm,<80 g,IP67,-40~85°C |
+| **Cam-W**(wide) | 森云 SG8S-AR0820C-5300-G2A | OnSemi AR0820 + GW5300 ISP | 3840×2160(≈8.3 MP) @ 30 fps | 2.1 µm | HDR only(**no LFM**) | **H120** 镜头(实测 ~90° H,工厂 FX≈1906;镜头名义 120°) | YUV422@8bit / GMSL2(Max9295A,6 Gbps)/ Fakra Z | 30×30×22.57 mm,<80 g,IP67,-40~85°C |
+| **Cam-T**(tele) | 森云 SG8S-AR0820C-5300-G2A | OnSemi AR0820 + GW5300 ISP | 3840×2160(≈8.3 MP) @ 30 fps | 2.1 µm | HDR only(**no LFM**) | **H60** 镜头(实测 ~54° H,工厂 FX≈3780;镜头名义 60°) | YUV422@8bit / GMSL2(Max9295A,6 Gbps)/ Fakra Z | 30×30×22.57 mm,<80 g,IP67,-40~85°C |
 
-**角色**:Cam-W 主感知通道(路口横向 / 龙门两侧 / 近中距 TL / PWM-LED 安全关键);Cam-T 远距增强(80 m+ pixel-on-target 优势 ~7×),视场是 Cam-W 中心 cone 的真子集。
+**关键事实(2026-05-14 更正)**:生产 rig 上**两通道均为 SG8S-AR0820C-5300-G2A**,wide/tele 区别**仅在镜头**(H120 vs H60)。R2 SOP §2.1 历史记录 Cam-W 为 SG3S-ISX031C(1920×1536 / ~38°)+ Cam-T ~10° 是**错误描述**,需提交 SOP 修订;在 SOP 更新前,本节为唯一权威。
+
+**角色**:Cam-W 主感知通道(路口横向 / 龙门两侧 / 近中距 TL);Cam-T 远距增强(视场是 Cam-W 中心 cone 的真子集)。
+
+**LFM 影响范围扩大**:旧 SOP 仅 Cam-T 标注 no LFM;**两通道现在均无 LFM**(AR0820 系列均不带 LED-flicker mitigation)。**所有标定采集**必须用日光 / 真正连续光源;PWM 驱动的 LED 标定靶 / 调制照明对两路相机均不可靠。
 
 **遗留标签**:2026-05-12 之前归档 session 使用 `Cam-N` 旧标签 —— metadata reader 必须保留 `Cam-N → Cam-W` legacy alias。新 session 一律 `Cam-W` / `Cam-T`。
 
 #### 工厂内参(关键运营事实)
 
-两款相机均支持**出厂存储内参**(详 SG3S 数据手册 p.3、SG8S 数据手册 p.3:"摄像头可以存储摄像头内参,如需获取内参读取方法,请在下单前备注清晰")。读取方法由厂家(森云)提供,需在订货时备注。
+两通道均**出厂存储内参**(SG8S 数据手册 p.3:"摄像头可以存储摄像头内参,如需获取内参读取方法,请在下单前备注清晰")。**读取方法已 demonstrate**(2026-05-14):I2C slave `0x51`(EEPROM,与图像传感器主 I2C 地址分开)+ 2-byte 内部地址 pointer + 顺序读。命令模式 `sudo i2ctransfer -y -f <bus> w2@0x51 <addr_hi> <addr_lo> r<n>`。生产 4 只相机的工厂内参 dump 已下载(`calibrations/camera_intrinsic/`,raw `.txt` 格式;待按本节 §二 §A schema 转 YAML 并归档到 `runs/intrinsic/factory_intrinsics/`)。
+
+**畸变模型已锁定**:OpenCV `CALIB_RATIONAL_MODEL`(rational radtan;参数 FX FY CX CY K1 K2 P1 P2 K3 K4 K5 K6,共 12 个)。**不是 fisheye**。4 只相机工厂残差 RMS 均 ≤ 0.012 px。R0.1 的 "畸变模型类未锁定" 问题已解。
 
 **对 Phase 1 的影响(重要)**:相机内参子问题的**主路径不是从零标定**,而是:
 
 ```
-[Step 1] 读取每只相机的厂家出厂内参 → 持久化到本仓 archive(`runs/<sub_problem>/factory_intrinsics/<camera_serial>.yaml`)
-[Step 2] 用 ChArUco / 棋盘共视靶在本项目测试场拍数据 → 用厂家内参做重投影 → 计算残差
+[Step 1] 读取每只相机的厂家出厂内参 → 持久化到本仓 archive(`runs/intrinsic/factory_intrinsics/<camera_serial>.yaml`)
+[Step 2] 用 ChArUco / 棋盘共视靶在本项目测试场拍数据(日光 / 连续光源,no PWM)→ 用厂家内参做重投影 → 计算残差
 [Step 3] 残差通过项目阈值(§三 Phase 1 决策规则) → 直接采纳厂家内参,标 `intrinsic_source = vendor_factory`
 [Step 4] 残差不通过 → 诊断(运输损伤?镜头干预?厂家批次问题?)→ 升级用户;只在确认必要后才走本项目重标定
 ```
 
 OSS 工具(OpenCV / Kalibr / camodocal / ROS `camera_calibration`)在 Phase 1 的主用途变为**验证器**而非**主估计器**;主估计器路径只在工厂内参验证失败时启用。
 
-**对 R0 的影响**:Round 0 的第一个跑通任务不再是"从零标定 Cam-W 内参",改为:
-- 与厂家(森云)对齐工厂内参读取方法(I2C / SDK / 工具命令)
-- 实跑读取 → 持久化 → 验证流水线一次,产出第一份工件
-- 该流水线打通后,所有其他子问题(cam-cam 外参、cam-LiDAR 外参)就有了已知良好的内参可用
+**R0 进展(2026-05-14)**:
+- **R0.2 部分 closure**:I2C 读取已 demonstrate(slave `0x51` + 2-byte addr + sequential read,详上节命令模式);4 只生产相机工厂内参已下载到 `calibrations/camera_intrinsic/`。**待 closure**:ISP 是否在输出 YUV 前应用了存储 intrinsics(决定残差解释口径)+ raw `.txt` → 本仓 §二 §A factory_intrinsic_archive YAML schema 的导入脚本。
+- **R0.1 部分 closure**:实际生产 rig 为两只同型号 SG8S-AR0820C,镜头变体 H120(Cam-W,实测 ~90° H)+ H60(Cam-T,实测 ~54° H)。畸变模型 = pinhole + rational radtan(OpenCV `CALIB_RATIONAL_MODEL`)。**SOP 中的 SG3S Cam-W / 1920×1536 / 38° 全为错误描述**,待提交 R2 SOP §2.1 修订。
 
-#### 镜头型号 / FOV 开放问题(R0 必须 closure)
+#### 镜头变体参考(SG8S 公开数据手册)
 
-公开数据手册显示 SG3S 与 SG8S 各有多种镜头变体:
+| SG8S 镜头变体 | 水平 FOV 名义 | 焦距 | 最大光学畸变 |
+|---|---|---|---|
+| H30YA | 30° | 15.3 mm | -2.7 % |
+| **H60SA**(本项目 Cam-T) | 60° | 7.87 mm | -14 % |
+| **H120YA**(本项目 Cam-W) | 120° | 4.01 mm | -57.9 % |
 
-| 型号 | SG3S(Cam-W)变体 水平 FOV | SG8S(Cam-T)变体 水平 FOV |
-|---|---|---|
-| 候选 | 30° / 60° / 100° / 118° / 196° | 30° / 60° / 120° |
-| 焦距(对应) | 10.96 / 5.8 / 3.55 / 3 / 1.51 mm | 15.3 / 7.87 / 4.01 mm |
-| 最大光学畸变 | -2.5 / -21 / -58 / -92 / -155 % | -2.7 / -14 / -57.9 % |
+工厂 FX 实测略低于名义焦距推算值(尤其 H120,本项目 FX≈1906 对应实测 H-FOV ~90° 而非名义 120°);**以工厂存储的 K1-K6 + FX/FY 为准**,名义 FOV 仅作目标尺寸 / 距离规划的初值。
 
-但 R2 SOP §2.1 标注 Cam-W ~38° 和 Cam-T ~10° —— **均不与公开变体精确吻合**。可能原因:(a) 我们持有定制镜头 SKU;(b) R2 SOP 的 FOV 标注为近似值;(c) 实际镜头与 SOP 不一致。
+#### 重标定 / Distortion correction 可行性(2026-05-14 research closure)
 
-**对标定模型的影响**:畸变 < 30% → pinhole + radtan(OpenCV 标准);> 50% → fisheye / equidistant(OpenCV `fisheye` 或 Kalibr `omni`);> 100% → 严重广角变体,需专用模型。**FOV 不锁定 → 标定模型不能锁定 → 工厂内参的存储格式可能也不一样**。
+**问题**:工厂内参不达标 / 镜头干预后,本项目能否重标定并写回相机?
 
-**R0 必查**:核对实物相机模组的完整型号后缀(H30X / H60FA / H100F1A / H120UA / H190XA 对应 Cam-W;H30YA / H60SA / H120YA 对应 Cam-T),把结果写入本节并同步至 R2 SOP §2.1 修订。
+**结论**:两条路径均可行,但风险与成本不同:
+
+**Path A — 外部重标定(always available, recommended fallback)**:
+- 用 OpenCV `cv2.calibrateCamera(..., flags=CALIB_RATIONAL_MODEL)` 在本项目场地 ChArUco 共视靶下重估 FX/FY/CX/CY + K1-K6 + P1/P2(12 参,与厂家 dump 同 schema)。
+- 输出存为 published_matrix,字段 `intrinsic_source: project_recal` + `recal_reason: <validation_failed | lens_intervention | ...>`(详 §二 §B)。
+- 工厂 dump 保留为 archive(`intrinsic_source: vendor_factory`)。
+- **下游消费者**(traffic-light inference / undistort 流水线)使用 published_matrix 中的项目重标定值,不再读相机 EEPROM。
+- 不依赖厂家服务,无 RMA 风险,完全可控。**这是 §三 Phase 1 fallback 路径(1a.C.W3 / T3)的实际实现**。
+
+**Path B — EEPROM 写回(vendor 服务 or 自研 EEPROM 解码)**:
+- 把项目重标定值写回相机 EEPROM(slave `0x51` / 8-bit `0xA2`),让所有下游不经我们项目直接读相机的消费者(若存在)也拿到正确值。
+- 数据手册原文:**"如需获取内参读取方法,请在下单前备注清晰"**(订货时备注),意味着读 / 写协议由厂家(`Sales@sensing-world.com`)按订单提供。我们的 4 只相机已经走过这条订单流程(`是否写入:` 字段证明了存储字段就绪)。
+- **自研路径**:从 4 只相机的 raw EEPROM dump 反向工程出 layout(字段偏移 + 字节序),写自定义工具直接写回。**风险**:写错 EEPROM 砖相机,无 vendor 兜底;**只在 Path A 不够用、且我们能验证 dump 解码正确性后**才走。
+- **R0.2 sub-item (b) 推荐**:先实现 raw `.txt` → §二 §A YAML 的导入(只读路径),不碰写回;若未来需要写回再单独立项。
+
+**ISP eWARP capability(关键追问)**:
+- GW5300 ISP 内含 eWARP geometric processor,支持基于 warp map 的 in-flight 畸变校正(可编程,ePTZ,数字标定,延迟 ~1/6 帧;见 [Ridgerun GW5300 V4L2 wiki](https://developer.ridgerun.com/wiki/index.php/GeoSemi_GW5300_ISP_V4L2_Linux_driver))。
+- 但 SG8S 数据手册**没有声明 YUV 输出已 dewarp**(产品页只写 "YUV422@8bit",未注 "rectified output")。结合我们 4 只相机 `是否写入:` 字段为空,**最可能状态**:ISP eWARP 处于 dormant,YUV 输出为 raw distorted,**下游必须用存储的 K1-K6 + FX/FY 在软件侧做 undistortion**。
+- **验证手段**(R0.2 sub-item (a) closure):在测试场拍一张含直线特征(墙角 / 路面标线 / 棋盘网格)的 YUV 帧,查直线在角点处是否弯曲 → 弯曲则确认 YUV 是 raw,需软件 undistort;直线则 ISP 已经做了 eWARP,内参用法转为校验而非校正。
+
+**对 Phase 1 决策规则的影响(条件式)**:
+
+YUV 像素域与厂家存储的 K/D 系数域**必须先确定一致**才能跑残差判据。ISP eWARP 状态分两类,验证流程不同:
+
+| ISP 状态 | YUV 输出口径 | 1a.C.W2 / 1a.C.T2 验证方法 | 1a.C.intrinsic 通过判据 |
+|---|---|---|---|
+| `raw_distorted`(最可能,默认假设) | 原始 lens-projected,畸变未校正 | OpenCV `solvePnPRansac` + 厂家 K/D 做正向重投影 → 算 px 残差(就是 §三 Phase 1 表中现写的) | `normalized_px_residual.p95 < 0.5 px @ 3840×2160 native`(详 §三 + canonical schema 见 [`workflow_v1.md`](workflow_v1.md) §7;`angular_residual` 同时报告,但 px 阈值是判据) |
+| `isp_dewarped`(若 R0.2 验证发现) | ISP 已用某套 warp map 做了 in-flight dewarp,YUV 是 rectified 域 | 不能直接用厂家 K/D 重投影(那是 raw 域系数)。改用 (a) 直线一致性 / projection-consistency 判据;或 (b) 申请 ISP 内 warp-map 系数(若 vendor 暴露)作 dewarped-domain intrinsics | TBD —— 由 R0.11 决策规则量化定稿;**禁止**在 R0.2(a) closure 之前盲跑 |
+
+**R0.2(a) closure 前置门禁**:1a.C.W2 / T2 任务**不能启动**,直到 ISP 域分类完成(测试场直线特征帧确认弯曲 / 非弯曲 → 写入 `runs/intrinsic/<run_id>/isp_domain.txt` = `raw_distorted | isp_dewarped`)。该字段写入 published_matrix `provenance.isp_output_domain`,供下游消费者(traffic-light undistort 流水线)做正确选择。
 
 #### 同步与采集
 - **PTP 同步**:可用 GMSL 采集卡 CCG3-4H/8H 完成 PTP 授时,与 LiDAR PTP 域同步。
@@ -125,14 +159,16 @@ PTP(IEEE 1588)服务器 + 相机外触发,3 个 LiDAR 跑同一 PTP 域。所有
 
 ```yaml
 artifact_kind:               factory_intrinsic_archive
-sensor:                      {channel: Cam-W | Cam-T, serial: <...>, lens_variant: <part_number_suffix>}
+sensor:                      {channel: Cam-W | Cam-T, serial: <...>, lens_variant: <part_number_suffix, e.g. H120YA | H60SA>}
 intrinsic_source:            vendor_factory
-factory_calibration_date:    <vendor 工厂校准日期,ISO 8601>
+factory_calibration_date:    <vendor 工厂校准日期,ISO 8601>(若 vendor 提供)
 factory_doc_ref:             <vendor 校准证书 ID / 文档号>
+factory_rms_px:              <float;vendor dump 中 RMS 字段;单位 px>
 read_at:                     <本项目读取时间,ISO 8601>
-read_method:                 <I2C | SDK | tool_cmd 描述>
-coefficients:                {<标准内参 + 畸变模型,按工厂格式>}
-provenance:                  {calibration_repo_commit, vendor_supplied}
+read_method:                 <"i2ctransfer w2@0x51 ..." | "SDK" | "tool_cmd 描述">
+raw_dump_sha256:             <raw .txt EEPROM dump 的 SHA-256;link 回 calibrations/camera_intrinsic/<sn>.txt>
+coefficients:                {FX, FY, CX, CY, K1, K2, P1, P2, K3, K4, K5, K6}   # OpenCV `CALIB_RATIONAL_MODEL` 12-param;R0.1 closure 后锁定模型类
+provenance:                  {calibration_repo_commit, vendor_supplied: true}
 # 注:不含 baseline_id / calib_session / freshness_until —— 工厂内参与车辆安装无关,
 # 也不按 R2 SOP 月度节奏过期(详 §B 验证档)。
 ```
@@ -149,8 +185,16 @@ captured_at:        <ISO 8601>                  # 标定 / 验证发生时间
 calib_session:      <采集 session_id>
 oss_tool:           {name, version, commit}
 residuals:          {<schema 见 §四>}
-provenance:         {calibration_repo_commit, vendored_tool_commit | factory_doc_ref}
+provenance:         {calibration_repo_commit, vendored_tool_commit | factory_doc_ref,
+                     isp_output_domain: raw_distorted | isp_dewarped    # 仅图像域 matrix_kind 必填;详 §一 ISP eWARP
+                    }
 ```
+
+**`provenance.isp_output_domain` 必填规则**(R0.2(a) closure 产物):
+- 仅在 `matrix_kind ∈ {intrinsic, cam_cam_projection_extrinsic, cam_to_lidar}`(任何依赖相机 YUV 像素域的矩阵)时**必填**。
+- 取值 `raw_distorted | isp_dewarped`,与 `runs/intrinsic/<run_id>/isp_domain.txt` 一致。
+- Publisher(`workflow_v1.md` §12 Step 1)在 schema validate 阶段拒绝任一图像域 matrix 缺该字段或取值非枚举的发布;publisher 也拒绝同一相机 / session 内 `isp_output_domain` 不一致的 chain(防止 raw 域内参与 dewarped 域 extrinsic 混用)。
+- 其他 `matrix_kind`(`lidar_to_lidar`, `time_offset`)不要求该字段。
 
 `matrix_kind = intrinsic` 时,**两条来源分支**:
 
@@ -167,7 +211,7 @@ provenance:         {calibration_repo_commit, vendored_tool_commit | factory_doc
 |---|---|---|
 | `intrinsic` | **正好一个** sensor_id —— `sensor: {channel: Cam-W \| Cam-T, serial}` | 不要求其他通道或 LiDAR 字段 |
 | `cam_cam_projection_extrinsic` | `camera_w: {serial}`, `camera_t: {serial}`, `usage_contract: projection_only`, `forbidden_downstream: [disparity_computation, depth_from_stereo, rectified_pair_baseline]`, `translation_serializable: false` | 不要求 lidar_id;**禁** `cam_to_cam` 通用 kind(anti-stereo 契约,详 [`workflow_v1.md`](workflow_v1.md) §11);schema validator 缺 `usage_contract` → 拒发布 |
-| `cam_to_lidar` | `camera: {channel, serial}`, `lidar: {model: M1P\|Helios-L\|Helios-R, serial}` | LiDAR 锁定**前** `serial` 可填 `pending`,但 `model` 必须确切,且矩阵不进生产路径 |
+| `cam_to_lidar` | `camera: {channel, serial}`, `lidar: {model: M1P\|Helios-L\|Helios-R, serial}`, **`transform_direction: T_cam_from_lidar`(枚举,固定值)**, **`parent_frame: camera`**, **`child_frame: lidar`**, **`matrix: {key: T_cam_from_lidar, value: <4×4>}`**(矩阵主键名固定为 `T_cam_from_lidar`,以匹配方向声明) | LiDAR 锁定**前** `serial` 可填 `pending`,但 `model` 必须确切,且矩阵不进生产路径。**优化方向决策**:全项目 `cam_to_lidar` 矩阵统一存 `T_cam←lidar`(把 LiDAR frame 点变换到相机 frame),残差度量在图像 px 域(`normalized_px_residual`)—— 详 [`workflow_v1.md`](workflow_v1.md) §1 †。Publisher(§12 Step 1)拒绝任何 `transform_direction ≠ T_cam_from_lidar` 或 matrix key 名不匹配的发布,防止 inverse `T_lidar_from_cam` 误发布而下游误用 |
 | `lidar_to_lidar` | `lidar_a: {...}`, `lidar_b: {...}` | 两个 LiDAR 都填 |
 | `time_offset` | 参与同步的传感器 ID 列表 | offset 单位 ns;参考通道明确标 |
 
@@ -186,11 +230,11 @@ provenance:         {calibration_repo_commit, vendored_tool_commit | factory_doc
 
 | 子问题 | 主路径 | OSS 候选(走 `oss-tool-vetter` 三方并行调研锁定) |
 |---|---|---|
-| **Cam-W 内参**(主路径:厂家工厂内参 + 验证) | 1. 用厂家方法读取出厂内参 → archive;2. 用 ChArUco 共视靶在本项目场地复测 → 重投影残差验证;3. 通过则采纳并标 `intrinsic_source=vendor_factory`;4. 不通过才进入备路径(下一行) | **验证**:OpenCV `solvePnPRansac` + 自研残差脚本。**重标定备路径**:OpenCV `cv2.calibrateCamera`;Kalibr `kalibr_calibrate_cameras`;ROS `camera_calibration`;`camodocal`(畸变 > 50% 时) |
-| **Cam-T 内参**(同上) | 同上;**注意** Cam-T 无 LFM —— 夜间 PWM-LED 标定靶不可靠,**只在白天 / 室内连续光源下做验证或重标定** | 同上;高分辨率(3840×2160)需 ChArUco 角点检测调参 |
-| **Cam-W ↔ Cam-T 外参(per-baseline,**非** stereo)** | 用厂家内参 + 共视靶(本项目场地)估外参;主用途是 Cam-T → Cam-W 像素投影对齐 + fusion ROI mask + co-labeling QA | Kalibr 多相机模式;`camodocal`。**禁用** stereo 测距(R2 SOP L339:异构 + ≤25 cm + 远距 stereo 不可靠)。评估**必须**在 Cam-T cone ⊂ Cam-W 中心重叠区内做 |
-| **Cam-W ↔ M1P 外参**(主前向 cam ↔ LiDAR,关键路径) | 基于反光板 / AprilTag 反光靶,前向共视区域采集 | Autoware `extrinsic_calibration_manager`、`lidar_camera_calibrator`(基于靶);`direct_visual_lidar_calibration`(target-less)作为复核;`apriltag_ros` 做靶检测 |
-| **Cam-T ↔ M1P 外参** | 同上,但靶需远 / 大以填满 Cam-T 10° 视场 | 同上 |
+| **Cam-W 内参**(主路径:厂家工厂内参 + 验证) | 1. 用厂家方法读取出厂内参 → archive;2. 用 ChArUco 共视靶在本项目场地复测 → 重投影残差验证;3. 通过则采纳并标 `intrinsic_source=vendor_factory`;4. 不通过才进入备路径(下一行) | **验证**:OpenCV `solvePnPRansac` + 自研残差脚本。**重标定备路径**:OpenCV `cv2.calibrateCamera` w/ `CALIB_RATIONAL_MODEL`(12-param rational radtan,与厂家 dump 同模型类);Kalibr `kalibr_calibrate_cameras`;ROS `camera_calibration`。`camodocal` **默认不启用** —— 仅在 rational radtan 重标定残差不收敛或显示系统性模型不匹配时考虑(R0.1 closure 后:H120 -57.9% 最大畸变在 rational radtan 下工厂 RMS ≤ 0.012 px,模型类充足) |
+| **Cam-T 内参**(同上) | 同上;高分辨率(3840×2160)需 ChArUco 角点检测调参 | 同上 |
+| **Cam-W ↔ Cam-T 外参(per-baseline,**非** stereo)** | 用厂家内参 + 共视靶(本项目场地)估外参;主用途是 Cam-T → Cam-W 像素投影对齐 + fusion ROI mask + co-labeling QA | Kalibr 多相机模式;`camodocal`。**禁用** stereo 测距(R2 SOP L339:**同型号但异镜头**(H120 vs H60,FX 差 ~2×)+ ≤25 cm baseline + 远距 stereo depth 分辨率不足)。评估**必须**在 Cam-T cone ⊂ Cam-W 中心重叠区内做 |
+| **Cam-W ↔ M1P 外参**(主前向 cam ↔ LiDAR,关键路径) | 基于反光板 / AprilTag 反光靶,前向共视区域采集。**优化方向 = LiDAR → Camera**(优化 `T_cam←lidar`,残差在图像 px 域算)— 详 [`workflow_v1.md`](workflow_v1.md) §1 † | Autoware `extrinsic_calibration_manager`、`lidar_camera_calibrator`(基于靶);`direct_visual_lidar_calibration`(target-less)作为复核;`apriltag_ros` 做靶检测 |
+| **Cam-T ↔ M1P 外参** | 同上方向(LiDAR → Camera,图像 px 残差);靶需远 / 大以填满 Cam-T H60 镜头实测 ~54° 视场(中心子集 + 远距占面);具体规格详 [`workflow_v1.md`](workflow_v1.md) §10 | 同上 |
 | **Cam-W ↔ Helios-L / Helios-R 外参** | Helios 是侧后盲区 LiDAR,与前向相机重叠极少;主目的是**车体框架对齐**而非 fusion。可用 (a) 车顶平台已知靶 + 车上标记 / (b) 车体 CAD 先验 + 局部精修 | Autoware `extrinsic_calibration_manager`(支持多 LiDAR);`direct_visual_lidar_calibration` 在拐角处少量共视点上 |
 | **M1P ↔ Helios-L / Helios-R 外参(LiDAR-LiDAR)** | 主前向 ↔ 侧盲区,在车体接口处少量共视 + 多次车体姿态 / 标定靶切换。**Phase 1 优先级低**,可推迟到 R3 横向 fusion 需要时 | ICP / NDT(Open3D、`small_gicp`);Autoware multi-LiDAR;`lidar_align`(若有 IMU) |
 | **相机 ↔ LiDAR 外参(无靶 / target-less,**仅复核 / 维护用,不做首次发布**)** | 仅作为 **(a)** 月度维护性 recheck:对比静态 target-based baseline 是否漂移;**(b)** Phase 3 维护性重标定的辅助路径(R2 SOP §2.4 月度)。**禁止**作为某一 baseline 的首次 published matrix 来源 —— 该路径必须由 target-based(上两行)初次确立 | `direct_visual_lidar_calibration`(koide3,NID 互信息) |
@@ -202,8 +246,8 @@ provenance:         {calibration_repo_commit, vendored_tool_commit | factory_doc
 
 | 规则 | 阈值草案(需 R0 验证) | 防 gaming 措施 |
 |---|---|---|
-| **Cam-W 内参** | 平均重投影误差 < 0.5 px @ 1920×1536 native,**train/holdout 各自报告**,holdout RMS 不得超过 train RMS 的 1.5× | 必须按 ChArUco 角点逐位置分布报告;不接受单一 mean |
-| **Cam-T 内参** | 平均重投影误差 < 0.5 px @ 3840×2160 native,同上 train/holdout 规则 | 同上;额外要求标定靶覆盖到达视场边缘 ≥ 80% |
+| **Cam-W 内参**(H120 lens) | `normalized_px_residual.p95 < 0.5 px @ 3840×2160 native`(canonical schema [`workflow_v1.md`](workflow_v1.md) §7);**train/holdout 各自报告**;holdout `normalized_px_residual.p95` 不得超过 train 值的 1.5× | 必须按 ChArUco 角点逐位置分布报告;不接受单一 mean;**仅日光 / 连续光源**(no LFM);**前置 1a.C.ISP0 取 raw_distorted** |
+| **Cam-T 内参**(H60 lens) | `normalized_px_residual.p95 < 0.5 px @ 3840×2160 native`,同上 train/holdout 规则 | 同上;额外要求标定靶覆盖到达视场边缘 ≥ 80%;**仅日光 / 连续光源**(no LFM);**前置 1a.C.ISP0 取 raw_distorted** |
 | **Cam-W ↔ Cam-T 外参** | 在 Cam-T cone ⊂ Cam-W 中心重叠区内,跨视投影像素误差 < 1 px(中位)和 < 3 px(95 分位) | **必须**在 fusion 真实 ROI 内评估;不接受边缘外推或单一 mean |
 | **相机 ↔ LiDAR 外参** | LiDAR 点投影到 Cam-W 图像的中位像素误差 < 2 px(目标距 5–30 m 内的靶) | Cam-W 为主投影评估通道(对齐 R2 SOP §295);误差按距离分段报告 |
 | **PTP / 时序对齐** | 跑动目标互相关时延 < 30 ms;PTP 漂移 P99 < 1 ms | 全段 sync_log.csv 必填;不接受抽样 |
@@ -287,7 +331,7 @@ R0 必须先与 traffic-light 侧的 `inference/` 维护者(本人)对齐这两�
 本节仅记**与本 scope 文档强相关**的两类语义提示:
 
 - **第一个跑通的子问题**(operational orientation):推荐从 **Cam-W 工厂内参读取 + 验证流水线**起步(详 §一 工厂内参 + §三 Phase 1)。选这个不是因为它最难,而是因为工厂内参通常已有 → 现实主路径需要先验证,而不是从零标定。打通这条流水线 = §二 schema(`intrinsic_source=vendor_factory`)+ §四 工件 + §五 契约 + 三方并行调研 + 迭代对抗循环的完整端到端跑通。不是 R0 阻断项(不属 Gate A/B/C),但是 R1 进入后的第一推荐路径。
-- **靶选型 sanity**:棋盘 vs ChArUco vs AprilTag —— Cam-W LFM 启用下 PWM 标定靶可,Cam-T 无 LFM 仅白天 / 连续光源。建议组合靶(图案 + LiDAR 可见反射)用一次试跑验证。靶尺寸 / 距离需匹配 §一 锁定的镜头 FOV。本条目对应 task_breakdown §2 R0.5,具体硬件采购规格见 [`workflow_v1.md`](workflow_v1.md) §10。
+- **靶选型 sanity**:棋盘 vs ChArUco vs AprilTag —— **两通道均无 LFM(同型号 AR0820),仅日光 / 真正连续光源**(PWM 调制光源对两路均不可靠)。建议组合靶(图案 + LiDAR 可见反射)用一次试跑验证。靶尺寸 / 距离需匹配 §一 H120 / H60 lens 镜头的实测 FOV(~90° + ~54°)。本条目对应 task_breakdown §2 R0.5,具体硬件采购规格见 [`workflow_v1.md`](workflow_v1.md) §10。
 
 ## 七、Round 结构(承袭 traffic-light)
 
@@ -301,7 +345,7 @@ R0 产出物预期:本文档定稿 + Round 0 决策清单(§六 八个问题逐�
 - **OSS 工具二次开发成本**:`direct_visual_lidar_calibration` 是 C++ + Iridescence GUI,封装为可批跑需要工作量;首版可走 GUI + 结果导出半自动路径,但纳入 OSS-tool 选型表的"封装成本"权重列。
 - **Kalibr 链路**:依赖 ROS 1/2 workspace,与 traffic-light 主 venv 隔离 —— 单独 ROS workspace,不污染本仓主 venv。
 - **本项目与 traffic-light 的双向耦合**:外参更新 → R2 数据集 GT 回流策略由 §五 表格的 `extrinsic_change_protocol.md` 锁定。
-- **Cam-T 标定的实操难点**:8.3 MP + 窄 FOV(SOP ~10°,待 R0 实际镜头型号确认)→ 标定靶必须够大(占满中心)且离镜头距离合适,靶搬运 / 摆位是物理工程问题,不是软件问题 —— 在 R2 SOP §2.4 标定 SOP 细化时补充靶规格。
+- **Cam-T 标定的实操难点**:8.3 MP + H60 镜头实测 ~54° H-FOV(R0.1 closure;SOP 旧值 ~10° 是错误描述)→ 标定靶仍需够大(占满 Cam-T 视场中心 + 远距子集)且离镜头距离合适,靶搬运 / 摆位是物理工程问题,不是软件问题。具体硬件规格(0.5m × 0.5m retroreflective AprilTag36h11)详 [`workflow_v1.md`](workflow_v1.md) §10;待 R2 SOP §2.4 修订时同步补充。
 
 ### License 门禁(硬约束,与 [`../../CLAUDE.md`](../../CLAUDE.md) "License + deployment as a hard pre-selection gate" 一致)
 

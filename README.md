@@ -1,15 +1,15 @@
 # Calibration
 
-Multi-sensor calibration pipeline for the autonomous-driving stack whose perception component lives at `../traffic-light/`. Outputs feed directly into the detector's inference path (Cam-W / Cam-T intrinsics for undistortion, camera↔LiDAR extrinsics for LiDAR-aided distance GT, fusion ROI masks). Hardware spec, sync protocol, and the calibration archive contract are mirrored from [`../traffic-light/docs/data/r2_data_collection_sop.md`](../traffic-light/docs/data/r2_data_collection_sop.md) — that document is the single source of truth.
+Multi-sensor calibration pipeline for the autonomous-driving stack whose perception component lives at `../traffic-light/`. Outputs feed directly into the detector's inference path (Cam-W / Cam-T intrinsics for undistortion, camera↔LiDAR extrinsics for LiDAR-aided distance GT, fusion ROI masks). Sync protocol, capture cadence, freshness, and the calibration archive contract are mirrored from [`../traffic-light/docs/data/r2_data_collection_sop.md`](../traffic-light/docs/data/r2_data_collection_sop.md) (R2 SOP) — that document is the single source of truth **except for camera identity**: as of 2026-05-14, R2 SOP §2.1 is known wrong (it lists Cam-W as SG3S-ISX031C at 1920×1536 / 38°; the production rig is two SG8S-AR0820C cameras with H120/H60 lenses). Until R2 SOP §2.1 is corrected, this README + `CLAUDE.md` + `docs/hardware/camera/README.md` are authoritative on camera identity; everything else in R2 SOP still wins on conflict.
 
 ## Sensor rig
 
-Cameras (2 per vehicle):
-- **Cam-W** (wide) — 森云 SG3S-ISX031C-GMSL2F (Sony ISX031), 1920×1536 (~2.95 MP), 3.0 µm, HDR + **LFM**, ~38° H-FOV †. Main perception channel; receives the `Cam-N → Cam-W` legacy alias.
-- **Cam-T** (tele) — 森云 SG8S-AR0820C-5300-G2A (OnSemi AR0820), 3840×2160 (~8.3 MP), 2.1 µm, HDR only (**no LFM**), ~10° H-FOV †. Far-distance enhancement; FOV is a strict subset of Cam-W's center cone.
-- **Factory intrinsics**: both cameras store on-board intrinsics (SG3S/SG8S datasheets p.3) readable via a vendor-supplied method. Phase 1 primary path is **read-and-validate factory values**, with OSS recalibration only on validation failure. Details in `docs/planning/calibration_scope.md` §三.
+Cameras (2 per vehicle — same sensor, different lens):
+- **Cam-W** (wide) — 森云 SG8S-AR0820C-5300-G2A (OnSemi AR0820), 3840×2160 (~8.3 MP), 2.1 µm, HDR only (no LFM), **H120 lens variant (~90° H-FOV measured from factory FX≈1906; nominal 120°)**. Main perception channel; receives the `Cam-N → Cam-W` legacy alias.
+- **Cam-T** (tele) — 森云 SG8S-AR0820C-5300-G2A (OnSemi AR0820), 3840×2160 (~8.3 MP), 2.1 µm, HDR only (no LFM), **H60 lens variant (~54° H-FOV measured from factory FX≈3780; nominal 60°)**. Far-distance channel; FOV is a strict subset of Cam-W's center cone.
+- **Factory intrinsics**: both cameras store on-board intrinsics (SG8S datasheet p.3) readable via I2C from an EEPROM at slave address `0x51` (separate from the sensor's main I2C address). Distortion model is OpenCV `CALIB_RATIONAL_MODEL` (rational radtan). Phase 1 primary path is **read-and-validate factory values**, with OSS recalibration only on validation failure. Details in `docs/planning/calibration_scope.md` §三.
 
-† **R0 open question** — the SOP FOV values (38° / 10°) do not match any public SG3S/SG8S lens variant; actual part-number suffix must be confirmed on physical hardware to lock the distortion model class. See `docs/planning/calibration_scope.md` §一.
+**Note on R2 SOP §2.1** — the legacy SOP listed Cam-W as SG3S-ISX031C-GMSL2F at 1920×1536 / 38° and Cam-T at 10°. The production rig instead has **two identical SG8S-AR0820C cameras** distinguished only by lens variant (H120 / H60). The SOP needs follow-up correction; until then, this README and `CLAUDE.md` are authoritative on sensor identity.
 
 LiDAR (3 per vehicle):
 - **M1P** — RoboSense RS-LiDAR-M1P, roof-forward mount, MEMS solid-state, 120° H × 25° V FOV, 0.5–200 m range, 0.2° angular resolution, 10 Hz, PTP+GPS sync. Forward 3D ground-truth channel for distance proxy + depth fusion.
@@ -24,7 +24,7 @@ Sync: PTP (IEEE 1588), shared domain with all 3 LiDARs and both cameras. Drift t
 
 Authoritative per-sensor product manuals live in [`docs/hardware/`](docs/hardware/) (committed to git as binary reference).
 
-**Anti-stereo rule (R2 SOP §339):** Cam-W + Cam-T are heterogeneous (different sensors, focal lengths, pixel pitch) with ≤25 cm baseline — they must NOT be calibrated as a stereo ranging pair. Their joint extrinsic exists for pixel projection alignment, fusion ROI, and co-labeling QA; LiDAR is the 3D ground truth source.
+**Anti-stereo rule (R2 SOP §339):** Cam-W + Cam-T share the same sensor (SG8S-AR0820C) but have asymmetric lenses (H120 / H60 → FX≈1906 vs ≈3780) and ≤25 cm baseline. Even with identical sensors, the pair must NOT be calibrated as a stereo ranging pair: at TL distances (10-100 m) the short baseline gives poor depth resolution, and the lens asymmetry constrains useful matching to the narrow tele cone where Cam-W is sampled at a different angular resolution. Their joint extrinsic exists for pixel projection alignment, fusion ROI, and co-labeling QA; LiDAR is the 3D ground truth source.
 
 ## Scope — three phases
 

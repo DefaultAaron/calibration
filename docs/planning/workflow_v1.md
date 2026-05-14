@@ -27,17 +27,29 @@
 | 子问题 | 主路径 | Cross-check / fallback | Anti-gaming guards |
 |---|---|---|---|
 | Factory intrinsic 验证 | OpenCV ChArUco + solvePnPRansac + 自研 fixed-intrinsic 重投影脚本 | — | Train/holdout split;per-corner heatmap;**freeze interface**: 发布的 intrinsic 显式带 `consumes: [factory_archive.matrix_id]`;archive 失效则下游 extrinsics 自动 flag stale |
-| Cam-W intrinsic recal (fallback) | OpenCV `calibrateCamera` (radtan) | ROS `camera_calibration` (BSD);Kalibr if rolling shutter | Angular residual + normalized px residual + percentile tails (P50/P95/P99);**不接受单一 RMS** |
-| Cam-T intrinsic recal (fallback) | OpenCV ChArUco (high-res 调参) | 同上 | 仅白天 / 连续光源(无 LFM);同上残差格式 |
+| Cam-W intrinsic recal (fallback, H120 lens) | OpenCV `calibrateCamera` (`CALIB_RATIONAL_MODEL`) @ 3840×2160 | ROS `camera_calibration` (BSD);Kalibr if rolling shutter | Angular residual + normalized px residual + percentile tails (P50/P95/P99);**不接受单一 RMS**;**仅日光 / 连续光源**(AR0820 无 LFM) |
+| Cam-T intrinsic recal (fallback, H60 lens) | OpenCV `CALIB_RATIONAL_MODEL` @ 3840×2160(high-res 调参) | 同上 | 同上残差格式;**仅日光 / 连续光源**(AR0820 无 LFM,两通道同 sensor) |
 | **Cam-W ↔ Cam-T projection-only extrinsic** | **Kalibr multi-cam** (per `baseline_id`) | OpenCV bundle-adjustment glue;camodocal | **Hard guard**: 残差仅在 Cam-T center cone 重叠区内评估;`matrix_kind: cam_cam_projection_extrinsic` (非 `cam_to_cam`);required field `usage_contract: projection_only`;publisher 拒绝缺失字段;§11 AST scanner 检测下游 stereo 用法 |
-| Cam-W ↔ M1P extrinsic | **Target-based** OpenCV + retroreflective AprilTag + M1P plane fit | DVLC target-less mode (无 SuperGlue) | Near 2-5m / mid 8-15m / far 28-30m 各 ≥5 placements;per-distance-bin 残差 |
-| **Cam-T ↔ M1P extrinsic** | **Target-based** (locked target spec §10) — target-less NOT primary | DVLC target-less 仅作 cross-check(每次发布**强制** held-out 场景 cross-check) | 详 §10 observability spec |
-| Cam ↔ Helios extrinsic | **通过 rig tree 派生** (Cam → M1P → Helios),禁止直接标定 | 仅在 mount survey + side staging 允许时尝试直接 target-based | **闭环检查**: held-out 场景中已知 target 同时被 Cam 与 Helios 见到 → 链式变换的投影误差 ≤ threshold;失败 = 链有累积漂移 |
+| Cam-W ↔ M1P extrinsic | **Target-based** OpenCV + retroreflective AprilTag + M1P plane fit。**优化方向 = LiDAR → Camera**(优化 `T_cam←lidar`,残差在图像 px 域算)— 详本节脚注 † | DVLC target-less mode (无 SuperGlue) | Near 2-5m / mid 8-15m / far 28-30m 各 ≥5 placements;per-distance-bin 残差;图像域 `normalized_px_residual.p95 < 2 px` |
+| **Cam-T ↔ M1P extrinsic** | **Target-based** (locked target spec §10)— 同上 LiDAR → Camera 方向;target-less NOT primary | DVLC target-less 仅作 cross-check(每次发布**强制** held-out 场景 cross-check) | 详 §10 observability spec;图像域残差判据同 Cam-W↔M1P |
+| Cam ↔ Helios extrinsic | **通过 rig tree 链式派生**:`T_cam←Helios = T_cam←M1P @ T_M1P←Helios`,禁止直接标定 | 仅在 mount survey + side staging 允许时尝试直接 target-based | **闭环检查**: held-out 场景中已知 target 同时被 Cam 与 Helios 见到 → 链式变换的投影误差(图像 px 域)≤ threshold;失败 = 链有累积漂移 |
 | M1P ↔ Helios-L, M1P ↔ Helios-R | `small_gicp` GICP/VGICP 在 ≥5 vehicle poses + plane-rich 场景 | Open3D ICP/NDT | 闭环: M1P→Helios-L→M1P round-trip 残差;ICP fitness threshold + correspondence rejection |
 | Helios-L ↔ Helios-R | 通过 M1P chain 派生(不重估) | 直接 ICP 仅作闭环验证 | Round-trip 残差 |
 | Time alignment | 自研 ROS 2 bag timestamp validator + OpenCV feature-track cross-correlation | Kalibr cam-IMU (仅 IMU 接入时) | 追踪 max + consecutive streaks + calibration-frame-specific offset(单靠 P99 漏 burst) |
 | **Phase 2 在线监控 (advisory)** | **OCaMo + LTO** (read-only,flag for human review) | — | **非硬触发**;输出喂入 Phase 3 severity tiers |
 | **Phase 3 维护性重标定** | Severity-tiered 触发器(§5) | — | 复合 OR 语义:任一触发器 → 至少 Tier 2 |
+
+**† Cam ↔ LiDAR 优化方向决策(2026-05-14 锁定)**:
+
+所有 Cam ↔ LiDAR 子问题(`cam_to_lidar` matrix_kind)统一**LiDAR → Camera 方向**:
+- **优化变量**:`T_cam←lidar`(把 LiDAR frame 点变换到相机 frame)。
+- **残差度量**:**图像 px 域**。把 LiDAR 检测到的靶点(AprilTag 角 + plane fit corners)按 `K · T_cam←lidar · p_lidar` 投影到图像,与图像 ChArUco / AprilTag 检测出的 2D 角点比较,残差是 `normalized_px_residual`(canonical §7)。
+- **选择理由**:
+  1. **前向投影(3D → 2D)是良态、唯一映射**;反方向(2D → 3D)需要深度消歧 —— 而深度正是 LiDAR 提供的信息,反方向会丢掉这个非对称的信息优势。
+  2. **图像 px 误差有清晰物理含义**(px),直接对应下游消费者关心的量(fusion ROI 在图像上;LiDAR-aided 距离 GT 是 per-detection)。LiDAR-frame 残差(camera→LiDAR 方向)各向异性 + 随距离指数变化,gate 难定。
+  3. **OSS 工具共识**:DVLC(koide3)、Autoware `extrinsic_calibration_manager`、`lidar_camera_calibrator` 一致使用 LiDAR → Camera 优化方向 + 图像 px 残差(§A.3 / §A.4 决策表共同选择此方向)。
+- **下游 transform 表达**:存 `T_cam←lidar` 进 published_matrix;若 traffic-light 消费侧需要 `T_lidar←cam` 取逆即可,可逆但保留单一权威方向。
+- **anti-pattern(禁止)**:把相机像素反投影到 LiDAR space + ICP 到 LiDAR 点云 → 反方向、丢深度信息、残差度量难统一。
 
 ---
 
@@ -151,7 +163,7 @@ Reviewer 流程指引: `docs/ops/override_review_checklist.md` (R0 deliverable,�
 
 ---
 
-## §5 Phase 3 Severity Tiers + Trigger Coverage + 发布阻断
+## §5 Phase 3 严重度分级 + 触发器覆盖 + 发布阻断
 
 ### Severity Tiers(machine-evaluable predicates)
 
@@ -230,19 +242,19 @@ Publisher 读取 `runs/_review/session_health.csv` 与 `sync_log.csv` 验证;任
 
 ---
 
-## §6 Abbreviated Capture Protocol(Tier 2 vs Tier 3 区分)
+## §6 简化采集协议(Tier 2 vs Tier 3 区分)
 
-**Tier 2 (recheck only,**不**发布)**: DVLC target-less recheck on next bench day。无新 published matrix。验证 published matrix 是否仍有效。
+**Tier 2(仅 recheck,**不**发布)**:下一个 bench 日跑 DVLC target-less recheck;**不产生**新的 published matrix。目的是验证现行 published matrix 是否仍然有效。
 
-**Tier 3 (abbreviated full,**会**发布)**: Phase-1 capture 浓缩版,产出新 published matrix_id。强制 diversity:
+**Tier 3(简化全量,**会**发布)**:Phase 1 采集的浓缩版,产出新 published `matrix_id`。**多样性强制**:
 
-- ≥3 target placements at distinct depths (near 2-5m / mid 8-15m / far 28-30m)
-- ≥3 lateral positions (left / center / right within Cam-W FoV)
-- ≥1 daylight + ≥1 controlled continuous-light (no LFM-dependent for Cam-T)
-- ≥1 moving-target sync segment (5 min)
-- 任一 category 缺失 → reject pass
+- ≥3 个不同距离的靶位放置(近 2-5 m / 中 8-15 m / 远 28-30 m)
+- ≥3 个横向位置(Cam-W FoV 内的 左 / 中 / 右)
+- ≥1 段日光 + ≥1 段受控连续光源(**两路相机均无 LFM** —— AR0820;**禁用 PWM 调制光源**)
+- ≥1 段跑动目标同步片段(5 min)
+- 任一类别缺失 → reject,该采集集不予通过
 
-每 depth bin ≥4 successful detections after 3σ outlier rejection。
+每个 depth bin 在 3σ 离群剔除后 ≥4 次成功检测才视为有效。
 
 ---
 
@@ -268,24 +280,24 @@ time_offset_stats:         {p50, p95, p99, max, consecutive_violations}
 
 `outlier_policy = 3sigma_per_corner` is fixed; alternate policies require maintainer + cosigner approval + new policy ID。
 
-Pre-drive RMS 触发器在 angular space ≤2 px 等价 — 跨相机分辨率 normalized,Cam-W 1920×1536 与 Cam-T 3840×2160 用统一 angular threshold,不再混用 px RMS。
+Pre-drive RMS 触发器在 angular space ≤2 px 等价 — 两通道均为 3840×2160 (SG8S-AR0820C),但镜头不同(H120 vs H60 → FX 差 ~2×)→ 同一 px RMS 在两路对应不同 angular residual。统一 angular threshold,不再混用 px RMS。
 
 ---
 
-## §8 License + Deployment 矩阵
+## §8 License + 部署矩阵
 
-| Tool | License | Hard-gate pass | Bench (host) | On-vehicle (Orin) | 特殊约束 |
+| 工具 | License | 硬门禁通过 | Bench(host) | On-vehicle(Orin) | 特殊约束 |
 |---|---|---|---|---|---|
-| OpenCV | Apache-2.0 | ✓ | ✓ | ✓ | None |
-| Kalibr | BSD | ✓ | ✓ | ⚠ (Docker; bench primary) | **on-vehicle 禁用 absent validation** |
-| small_gicp | MIT | ✓ | ✓ | ✓ (source-build verified per JOSS 2024) | None |
-| Open3D | MIT | ✓ | ✓ | ⚠ Orin source-build, no CUDA features | 避免 CUDA-only path |
-| DVLC core | MIT | ✓ | ✓ | ⚠ (ROS+PCL+GTSAM+Ceres deps; bench primary) | **SuperGlue init FORBIDDEN**(非商业许可证) |
-| OCaMo | MIT | ✓ | ✓ | ⚠ (verify Orin build) | **Advisory only**;不能 load-bearing for safety;只路由 Tier 1-2 |
-| **TIER IV CalibrationTools** | **GPL-3.0** | ✗ (copyleft) | reference architecture only | ✗ | **采纳 sensor-kit/frame 纪律 + manager UI pattern**;拒绝作为主栈 |
-| OpenCalib/PJLab | Apache-2.0 | ⚠ (maintenance stale >1yr) | taxonomy reference only | ✗ | 关注 revival;不接入 |
+| OpenCV | Apache-2.0 | ✓ | ✓ | ✓ | 无 |
+| Kalibr | BSD | ✓ | ✓ | ⚠(Docker;bench 主用)| **未验证前禁用 on-vehicle** |
+| small_gicp | MIT | ✓ | ✓ | ✓(JOSS 2024 实测源码构建可行)| 无 |
+| Open3D | MIT | ✓ | ✓ | ⚠ Orin 源码构建,无 CUDA 特性 | 避免 CUDA-only path |
+| DVLC core | MIT | ✓ | ✓ | ⚠(ROS+PCL+GTSAM+Ceres 依赖;bench 主用)| **禁用 SuperGlue init**(非商业许可证)|
+| OCaMo | MIT | ✓ | ✓ | ⚠(待验证 Orin 构建)| **仅 advisory**;不可承担安全关键决策;只路由 Tier 1-2 |
+| **TIER IV CalibrationTools** | **GPL-3.0** | ✗(copyleft)| 仅参考架构 | ✗ | **采纳 sensor-kit/frame 纪律 + manager UI pattern**;拒绝作为主栈 |
+| OpenCalib / PJLab | Apache-2.0 | ⚠(维护停滞 >1 年)| 仅 taxonomy 参考 | ✗ | 关注 revival;暂不接入 |
 
-Maintenance gate 多维评估: commit volume + open-issue pattern + ROS distro compat + dependency rot — 不止 "last commit date alone"。
+Maintenance gate 是多维评估:commit volume + open-issue 模式 + ROS distro 兼容 + 依赖腐烂程度 —— **不**靠 "last commit date 一项指标"。
 
 ---
 
@@ -302,7 +314,9 @@ Maintenance gate 多维评估: commit volume + open-issue pattern + ROS distro c
 
 ---
 
-## §10 Cam-T ↔ M1P Observability Spec(避免 narrow-FoV 失败模式)
+## §10 Cam-T ↔ M1P 可观测性规范(避免远距 + 较窄 FoV 下的可观测性失败)
+
+(2026-05-14 R0.1 closure 后:Cam-T 是 H60 镜头实测 ~54° H-FOV — 比 Cam-W H120 ~90° 窄但不是"窄 FoV";本节的目标尺寸约束由**远距 target observability** 驱动,即 30 m 处需要足够 M1P returns + 足够像素覆盖 Cam-T 中心区,与镜头绝对 FoV 无关。)
 
 锁定 target spec(committed,immutable):
 
@@ -351,7 +365,7 @@ min N_returns at 30m: 40
 
 ---
 
-## §11 Anti-stereo Wrapper Contract(防止 Cam-W↔Cam-T 误用为 stereo 测距)
+## §11 Anti-stereo 封装契约(防止 Cam-W↔Cam-T 被误用为 stereo 测距)
 
 ### Schema 字段(每个 `cam_cam_projection_extrinsic` 矩阵 YAML)
 
@@ -365,33 +379,33 @@ forbidden_downstream:
 translation_serializable: false              # serializer 看到此 flag 后输出空 translation 字段
 ```
 
-### AST Scanner(in-repo Python enforcement)
+### AST 扫描器(本仓 Python 代码强制)
 
-`tests/test_anti_stereo_ast.py` 使用 `CamPairUsageVisitor(ast.NodeVisitor)`:
+`tests/test_anti_stereo_ast.py` 使用 `CamPairUsageVisitor(ast.NodeVisitor)`,规则:
 
-- **Seed aliases**: `{camw_camt, cam_pair, cam_w_cam_t, T_wt, T_camw_camt}`
-- **Forbidden ops**(tainted args)**: `{norm, stereoRectify, reprojectImageTo3D, computeStereoDisparity}`
-- **Forbidden dynamic dispatch**(tainted args)**: `{partial, getattr, eval, exec, ctypes, cffi, setattr}`
-- **Alias propagation**: 跟踪 reassignment + attribute access
-- **Container taint**: `visit_Dict / visit_List / visit_Tuple / visit_Subscript / visit_Starred` — tainted element → container tainted → subscript yields tainted → `*unpack` taints all
-- **Subtract pattern**: `camw_pos - camt_pos` 检测(computed baseline)
-- **`getattr(tainted, "translation")`** 显式 taint 结果
+- **种子别名集**:`{camw_camt, cam_pair, cam_w_cam_t, T_wt, T_camw_camt}` —— 任一变量名或属性名匹配则标记 tainted。
+- **禁用操作**(tainted 参数禁止传入):`{norm, stereoRectify, reprojectImageTo3D, computeStereoDisparity}`。
+- **禁用动态分发**(tainted 参数禁止传入):`{partial, getattr, eval, exec, ctypes, cffi, setattr}` —— 防止运行时绕过静态扫描。
+- **别名传播**:跟踪赋值重命名 + 属性访问,确保 tainted 标记沿调用链传递。
+- **容器污染**:`visit_Dict / visit_List / visit_Tuple / visit_Subscript / visit_Starred` —— tainted 元素 → 容器整体 tainted → 取下标产物 tainted → `*unpack` 解包后所有目标 tainted。
+- **减法模式**:`camw_pos - camt_pos` 检测(computed baseline,几何上等价于 stereo 推距,禁止)。
+- **`getattr(tainted, "translation")`**:显式把结果标 tainted(取出 translation 字段也算 stereo 用法泄漏)。
 
-Lint(warnings,not blocks): `tests/test_anti_stereo_lint.py` — discouraged 模式 near calibration matrices(`functools.partial`, dynamic `getattr`, `eval`/`exec`)。
+Lint 层(warning,不阻断 CI):`tests/test_anti_stereo_lint.py` —— 检测 calibration 矩阵附近的可疑模式(`functools.partial`、动态 `getattr`、`eval` / `exec`),提示作者别走那条路。
 
-### Cross-repo CI
+### 跨仓 CI
 
-`tests/contract/test_anti_stereo_cross_repo.py` 扫描 calibration AND traffic-light 仓 Python 代码。失败 → 两仓 CI red。规范文件路径与 §14 `cross_repo_smoke.yml` 调用一致。
+`tests/contract/test_anti_stereo_cross_repo.py` 同时扫描本仓与 traffic-light 仓的 Python 代码。任一仓违规 → **两仓 CI 同时 red**。规范文件路径与 §14 的 `cross_repo_smoke.yml` 调用一致。
 
-### Enforcement 边界
+### 强制边界
 
-明确 in-repo Python only。Off-repo + 非 Python consumers 通过 `usage_contract: projection_only` 字段契约,**不**通过本扫描器强制(documented in `docs/integration/anti_stereo_contract.md`)。
+明确仅限**本仓 Python 代码**。仓外消费者 + 非 Python 消费者通过 `usage_contract: projection_only` schema 字段契约约束,**不经本扫描器**(详 `docs/integration/anti_stereo_contract.md`)。
 
 ---
 
-## §12 Atomic Publisher(单一受控写入路径)
+## §12 原子发布器(单一受控写入路径)
 
-`scripts/publish_matrix.py` 是 **唯一** 写入 traffic-light `runs/_camera_calib_<baseline>mm.yaml` 的路径。
+`scripts/publish_matrix.py` 是写入 traffic-light `runs/_camera_calib_<baseline>mm.yaml` 的**唯一**通路。
 
 ### 内部序列
 
@@ -411,7 +425,7 @@ Step 7 HMAC-SHA256 sign + emit header
 Step 8 Atomic write to traffic-light artifact path
 ```
 
-### HMAC-SHA256 Signing
+### HMAC-SHA256 签名
 
 ```python
 # Publisher
@@ -428,7 +442,7 @@ def sign_publication(matrix_path, commit_hash):
     return f"# published_by: scripts/publish_matrix.py@{commit_hash} matrix_id={matrix_id} sig={sig} exp={expiry}\n"
 ```
 
-### Pre-receive Verifier(traffic-light repo)
+### Pre-receive 验签器(traffic-light 仓侧)
 
 ```python
 def verify(file_path, file_contents, header_line):
@@ -442,60 +456,60 @@ def verify(file_path, file_contents, header_line):
     if not hmac.compare_digest(sig, expected_sig): reject("forged/mutated")
 ```
 
-### Key Custody(`docs/ops/publication_key_runbook.md` — R0 deliverable)
+### 密钥托管(`docs/ops/publication_key_runbook.md` —— R0 deliverable)
 
-- Dev: 1Password vault `calibration/publish-key`
-- Prod CI: GitHub Actions encrypted env var (or equivalent)
-- Algorithm: HMAC-SHA256(FIPS-approved)
-- Rotation: 每 6 个月,joint maintainer + cosigner 签署 rotation event in `docs/ops/key_rotation_history.md`
-- 失密程序: 立即 rotate + 通过缩短 expiry cutoff in pre-receive hook 让现有 unexpired tokens 失效 + 写 postmortem
+- **Dev**:1Password vault `calibration/publish-key`。
+- **Prod CI**:GitHub Actions encrypted env var(或等价机制)。
+- **算法**:HMAC-SHA256(FIPS-approved)。
+- **轮换节奏**:每 6 个月一次,maintainer + cosigner 联合签字记录到 `docs/ops/key_rotation_history.md`。
+- **失密应急**:立即 rotate;通过缩短 pre-receive hook 的 expiry cutoff 让所有现存未过期 token 失效;并写 postmortem。
 
-### Tests
+### 测试
 
-- `test_publisher_signs_valid.py` — round-trip ✓
-- `test_publisher_rejects_forged.py` — wrong sig → reject
-- `test_publisher_rejects_expired.py` — exp 过期 → reject
-- `test_publisher_rejects_wrong_file.py` — file 修改 post-sign → digest mismatch → reject
-- `test_publisher_rejects_no_secret.py` — env var missing → 非零退出(fail closed)
-- `test_publisher_rejects_weak_secret.py` — secret <32 bytes → 非零退出
-- `test_publisher_blocks_on_missing_audit.py` — trigger_audit.csv missing → block
-- `test_publisher_blocks_on_stale_audit.py` — trigger_audit.csv 26h+ old → block
-- `test_publisher_blocks_on_missing_heartbeat.py` — heartbeat missing → block
+- `test_publisher_signs_valid.py` —— 正常 round-trip ✓
+- `test_publisher_rejects_forged.py` —— 签名错误 → 拒绝
+- `test_publisher_rejects_expired.py` —— `exp` 过期 → 拒绝
+- `test_publisher_rejects_wrong_file.py` —— 签后文件被改 → digest mismatch → 拒绝
+- `test_publisher_rejects_no_secret.py` —— `CALIB_PUBLISH_SECRET` 缺失 → 非零退出(fail closed)
+- `test_publisher_rejects_weak_secret.py` —— secret < 32 字节 → 非零退出
+- `test_publisher_blocks_on_missing_audit.py` —— `trigger_audit.csv` 缺失 → 阻断
+- `test_publisher_blocks_on_stale_audit.py` —— `trigger_audit.csv` 超 26h → 阻断
+- `test_publisher_blocks_on_missing_heartbeat.py` —— heartbeat 缺失 → 阻断
 
-### Threat Model(accepted risks,documented in `docs/ops/threat_model.md`)
+### 威胁模型(已接受风险,记入 `docs/ops/threat_model.md`)
 
-- **Replay-before-expiry**: 1h expiry + commit binding + per-file digest 使得在 solo-dev 规模下不切实际。Fleet scale 时增加 monotonic `run_id` 检查。
-- Collusion / shared-manager pressure on overrides: 不能纯机械防御;依赖 override audit + dual approval + reviewer guidance。
+- **Expiry 内 replay**:1h expiry + commit 绑定 + per-file digest 共同导致 solo-dev 规模下不切实际。fleet 规模上线时再补充 monotonic `run_id` 检查。
+- **协同 / 共享 manager 对 override 的施压**:不能纯机械防御;依赖 override audit + dual approval + reviewer guidance 三层弱约束。
 
 ---
 
-## §13 Schema Versioning(single-active 模型)
+## §13 Schema 版本(single-active 模型)
 
-每个 matrix YAML 携带:
+每份 matrix YAML 携带:
 
 ```yaml
-schema_version: 2.0   # only ONE active version at a time
+schema_version: 2.0   # 同一时刻仅一个 active 版本
 ```
 
 规则:
-- Publisher emits **ONLY** `CURRENT_ACTIVE`
-- Consumers read **CURRENT_ACTIVE**
-- **60-day read-only legacy window**: 仅历史归档矩阵
-  - 窗口内:consumers 可读旧 `schema_version` for 历史矩阵
-  - 窗口后:legacy reading paths 移除;`test_no_legacy_schema_handling.py` 扫描 codebase 拒绝 legacy 处理 outside `scripts/migrate_schema.py`
-- Migration 仪式: `scripts/migrate_schema.py <from> <to>` 一次性 in-place + diff report → `runs/_review/schema_migration_<timestamp>.diff`(tracked)
-- Migration 需 maintainer + cosigner approval + history log in `docs/ops/schema_migration_history.md`
-- 目标节奏: ≤1 schema bump per quarter
+- Publisher **只**发射 `CURRENT_ACTIVE` 版本。
+- Consumer **只**按 `CURRENT_ACTIVE` 解析。
+- **60 天只读 legacy 窗口**:专供历史归档矩阵 ——
+  - 窗口内:consumer 允许读旧 `schema_version`(仅历史矩阵)。
+  - 窗口后:所有 legacy 读路径移除;`test_no_legacy_schema_handling.py` 扫描全仓代码,拒绝 `scripts/migrate_schema.py` 之外的任何 legacy 处理。
+- **迁移仪式**:`scripts/migrate_schema.py <from> <to>` 一次性 in-place 迁移 + 输出 diff 报告到 `runs/_review/schema_migration_<timestamp>.diff`(tracked)。
+- 迁移需 maintainer + cosigner 双签,并写入 `docs/ops/schema_migration_history.md` 的 history log。
+- **目标节奏**:每季度 ≤1 次 schema 升版。
 
-初始版本: **2.0**(`cam_cam_projection_extrinsic` kind + `usage_contract` 字段是新增;1.0 是 round-3 baseline)。
+初始版本:**2.0**(新增 `cam_cam_projection_extrinsic` kind + `usage_contract` 字段;1.0 是 round-3 baseline)。
 
 详见 `docs/integration/schema_versioning.md`(R0 deliverable)。
 
 ---
 
-## §14 Cross-repo Contract Tests
+## §14 跨仓契约测试
 
-`.github/workflows/cross_repo_smoke.yml` 在 calibration AND traffic-light 仓,nightly:
+`.github/workflows/cross_repo_smoke.yml` 在本仓与 traffic-light 仓同时运行,nightly:
 
 ```yaml
 - name: Verify cross-repo contract
@@ -509,21 +523,21 @@ schema_version: 2.0   # only ONE active version at a time
     cd /tmp/cal && uv run python tests/contract/test_stale_in_calibration_blocked_in_tl.py /tmp/tl
 ```
 
-Contract 测试:
-- Publisher emits matrix → traffic-light session-freeze 可读取(schema_version compat)
-- Anti-stereo guard cross-repo(traffic-light `inference/` 无 `norm(camw_camt)`)
-- Pre-receive 拒绝 unsigned/forged push(simulated)
-- Stale-in-calibration matrices 被 traffic-light consumer treated as stale
+契约测试覆盖:
+- Publisher 发的 matrix → traffic-light session-freeze 能正确读取(`schema_version` 兼容)。
+- Anti-stereo 跨仓守卫(traffic-light `inference/` 不出现 `norm(camw_camt)` 等违规)。
+- Pre-receive 拒绝未签名 / 伪造 push(模拟用例)。
+- 本仓标 stale 的矩阵 → traffic-light consumer 也按 stale 处理。
 
-任一 repo contract test fail → 两仓 CI red 直至 fix。
+任一仓的 contract test 失败 → **两仓 CI 同时 red**,直至修复。
 
 ---
 
-## §15 Out-of-scope / Rejected(决策清单)
+## §15 范围外 / 已 REJECTED(决策清单)
 
-- **OpenCV `stereoCalibrate` for Cam-W↔Cam-T** — REJECTED(违反 anti-stereo;emit stereo fields)
-- **Cam-T↔M1P target-less as primary** — REJECTED(narrow FoV 风险;target-based primary 强制)
-- **DVLC SuperGlue init** — FORBIDDEN(非商业许可证)
+- **OpenCV `stereoCalibrate`(用于 Cam-W↔Cam-T)** —— REJECTED(违反 anti-stereo 契约;会发射 stereo 字段)
+- **Cam-T↔M1P target-less 作主路径** —— REJECTED(远距 + Cam-W 异镜头下 target-less 特征匹配不稳;target-based 主路径强制,target-less 仅作 held-out cross-check)
+- **DVLC SuperGlue 初始化路径** —— FORBIDDEN(非商业许可证)
 - **OCaMo as hard safety trigger** — REJECTED(advisory only;只能路由 Tier 1-2)
 - **直接 Cam↔Helios calibration** — REJECTED(rig tree only)
 - **ACSC** — NOT APPLICABLE(M1P MEMS micromirror 是重复扫描,不是 non-repetitive Livox)
@@ -533,148 +547,146 @@ Contract 测试:
 
 ---
 
-## Appendix A — Available alternatives with decisions
+## 附录 A —— 可选方案与决策清单
 
-详 [§Appendix A 完整决策表](#appendix-a-完整决策表-备忘),包括 A.1 camera intrinsics / A.2 multi-camera / A.3 cam-LiDAR target-based / A.4 cam-LiDAR target-less / A.5 multi-LiDAR / A.6 time alignment / A.7 online/drift / A.8 reference architectures / A.9 learning-based R3 watch list / A.10 decision-criteria / A.11 production hardening dependencies。
+涵盖 A.1 相机内参 / A.2 多相机外参 / A.3 Cam↔LiDAR target-based / A.4 Cam↔LiDAR target-less / A.5 多 LiDAR 注册 / A.6 时序对齐 / A.7 在线监控 / 漂移 / A.8 参考架构 / A.9 学习类 R3 观察 / A.10 决策准则总结 / A.11 生产加固依赖。
 
-每个候选标记: `PRIMARY / FALLBACK / CONDITIONAL / REFERENCE / WATCH(R3) / REJECTED / UTILITY`。
+每个候选标记:`主路径 / 备路径 / 条件触发 / 参考(不接入)/ 观察(R3)/ 拒绝 / 工具`。
 
-### Appendix A 完整决策表(备忘)
+### A.1 相机内参标定
 
-#### A.1 Camera intrinsic calibration
-
-| Tool | License | Decision | Rationale |
+| 工具 | License | 决策 | 理由 |
 |---|---|---|---|
-| OpenCV `calibrateCamera` | Apache-2.0 | PRIMARY(validation + recal fallback)| 通用基底;aarch64 ✓;ChArUco + radtan |
-| ROS `camera_calibration` | BSD | FALLBACK | ROS-native;less flexible reporting |
-| Kalibr | BSD | FALLBACK | rolling shutter 或 non-radtan 时启用 |
-| camodocal | BSD-ish (verify) | CONDITIONAL PRIMARY | 镜头后缀 → fisheye/omni(>50% distortion)时晋升 |
-| Sensing(森云)factory intrinsic read API | Proprietary | UTILITY(Phase 1 input)| Immutable factory archive;R0 阻断 #2 锁定;不可用时 → A.1 OpenCV recal 接管 |
+| OpenCV `calibrateCamera` w/ `CALIB_RATIONAL_MODEL` | Apache-2.0 | **主路径**(验证 + recal fallback)| 通用基底;aarch64 ✓;ChArUco + 12-param rational radtan —— **匹配厂家 dump 模型**(2026-05-14 R0.1 closure:H120 + H60 SG8S 均使用此模型,工厂 RMS ≤ 0.012 px) |
+| ROS `camera_calibration` | BSD | 备路径 | ROS-native;残差报告不如 OpenCV 灵活 |
+| Kalibr | BSD | 备路径 | rolling shutter 或 non-radtan 模型类时启用 |
+| camodocal | BSD-ish(待核验)| 条件触发(暂不启用)| 原触发条件 "镜头 fisheye/omni 时晋升" 已于 R0.1 closure(2026-05-14)淘汰:H120 最大光学畸变 -57.9% 但工厂 rational radtan dump RMS ≤ 0.012 px —— pinhole+rational 模型足够,无需 fisheye/omni 升级。仅在重标定时 rational radtan 残差不收敛才考虑启用 |
+| 森云 factory intrinsic I2C read | Proprietary(EEPROM `0x51`,命令模式见 `calibration_scope.md` §一)| 工具(Phase 1 输入)| 不可变工厂归档;R0.2 部分 closure(2026-05-14);若读取不可用 → 上行 OpenCV recal 接管(`intrinsic_source: project_recal`,详 `calibration_scope.md` §一 重标定 Path A) |
 
-#### A.2 Multi-camera extrinsic(projection-only)
+### A.2 多相机外参(projection-only)
 
-| Tool | License | Decision | Rationale |
+| 工具 | License | 决策 | 理由 |
 |---|---|---|---|
-| Kalibr multi-cam | BSD | **PRIMARY** | Heterogeneous + non-global overlap;emit `T_cn_cnm1`(非 stereo);wrapper strip stereo artifacts |
-| OpenCV board-pose chaining + BA | Apache-2.0 | FALLBACK | Kalibr 不可用时 |
-| camodocal | BSD-ish | FALLBACK | 镜头模型 fisheye-class |
-| OpenCV `stereoCalibrate` | Apache-2.0 | REJECTED | 违反 anti-stereo;emit stereo fields |
+| Kalibr multi-cam | BSD | **主路径** | 异镜头(H120 ↔ H60,FX 差 ~2×)+ 部分重叠(Cam-T cone ⊂ Cam-W);emit `T_cn_cnm1`(非 stereo);wrapper 剥离 stereo 残留字段 |
+| OpenCV board-pose chaining + BA | Apache-2.0 | 备路径 | Kalibr 不可用时 |
+| camodocal | BSD-ish | 备路径 | rational radtan 在多机交叉残差不收敛时启用(R0.1 后默认不启用) |
+| OpenCV `stereoCalibrate` | Apache-2.0 | **拒绝** | 违反 anti-stereo 契约;会发射 stereo 字段;且 ≤25 cm 基线 + 异镜头使其几何无意义 |
 
-#### A.3 Cam ↔ LiDAR target-based(publication primary)
+### A.3 Cam ↔ LiDAR target-based(发布主路径)
 
-| Tool | License | Decision | Rationale |
+| 工具 | License | 决策 | 理由 |
 |---|---|---|---|
-| Custom OpenCV + retroreflective AprilTag + M1P plane fit | Apache-2.0 | **PRIMARY**(Cam↔M1P)| 避免 ROS/PCL/GTSAM 耦合;bench-friendly;完整 schema 控制 |
-| Autoware `extrinsic_calibration_manager` | Apache-2.0 | FALLBACK | ROS 2 native;若我们采纳 Autoware sensor-kit |
-| TIER IV `CalibrationTools` | **GPL-3.0** | REJECTED — REFERENCE ONLY | 硬门禁失败;bench-only if 法律放行;采纳 sensor-kit/frame 纪律 |
-| heethesh/lidar_camera_calibration | MIT-like | REJECTED | maintenance weak |
-| apriltag_ros | BSD | UTILITY | tag detection inside primary path |
-| Apollo Calibration | Apache-2.0 | REJECTED — REFERENCE | Apollo Cyber 耦合 |
-| Livox tool | MIT | REJECTED | for Livox;M1P 不是 Livox |
-| ACSC | BSD-ish | REJECTED | for non-repetitive Livox;M1P 是 MEMS 重复扫描 |
+| 自研 OpenCV + 反光 AprilTag + M1P 平面拟合 | Apache-2.0 | **主路径**(Cam↔M1P)| 避免 ROS/PCL/GTSAM 耦合;bench-friendly;完整 schema 可控 |
+| Autoware `extrinsic_calibration_manager` | Apache-2.0 | 备路径 | ROS 2 原生;若采纳 Autoware sensor-kit 时启用 |
+| TIER IV `CalibrationTools` | **GPL-3.0** | 拒绝 —— 仅参考 | 硬门禁不通过;法律放行时可 bench-only;采纳 sensor-kit/frame 纪律 |
+| heethesh/lidar_camera_calibration | MIT-like | 拒绝 | 维护薄弱 |
+| apriltag_ros | BSD | 工具 | 主路径内 tag 检测 |
+| Apollo Calibration | Apache-2.0 | 拒绝 —— 仅参考 | 与 Apollo Cyber 耦合 |
+| Livox tool | MIT | 拒绝 | 给 Livox 用;M1P 不是 Livox |
+| ACSC | BSD-ish | 拒绝 | 给非重复扫描 Livox 用;M1P 是 MEMS 重复扫描 |
 
-#### A.4 Cam ↔ LiDAR target-less(cross-check + maintenance)
+### A.4 Cam ↔ LiDAR target-less(cross-check + 维护)
 
-| Tool | License | Decision | Rationale |
+| 工具 | License | 决策 | 理由 |
 |---|---|---|---|
-| koide3/direct_visual_lidar_calibration | MIT | **PRIMARY (cross-check + Phase 3 recheck)** | NID-based;ROS1/2;spinning+non-repetitive LiDARs;ICRA 2023;**SuperGlue init FORBIDDEN**(非商业) |
-| OpenCalib/PJLab SensorsCalibration | Apache-2.0 | REJECTED — TAXONOMY REF | maintenance stale >1yr |
-| CalibRefine | research code | WATCH(R3)| learning-based;未验证 |
-| EdO-LCEC | research code | WATCH(R3)| environment-driven;未验证 |
-| Edge-alignment / MI 自研 | — | UTILITY | inside DVLC |
-| Semantic alignment | — | WATCH | 需 semantic seg(R0/R1 不可用) |
+| koide3/direct_visual_lidar_calibration | MIT | **主路径**(cross-check + Phase 3 recheck)| 基于 NID;支持 ROS1/2;spinning + 非重复扫描 LiDAR 均可;ICRA 2023;**禁用 SuperGlue init**(非商业)|
+| OpenCalib/PJLab SensorsCalibration | Apache-2.0 | 拒绝 —— 仅 taxonomy 参考 | 维护停滞 >1 年 |
+| CalibRefine | research code | 观察(R3)| 学习类;未验证 |
+| EdO-LCEC | research code | 观察(R3)| 环境驱动;未验证 |
+| Edge-alignment / MI 自研 | —— | 工具 | DVLC 内部 |
+| Semantic alignment | —— | 观察 | 依赖 semantic seg(R0/R1 不可用)|
 
-#### A.5 Multi-LiDAR registration
+### A.5 多 LiDAR 注册
 
-| Tool | License | Decision | Rationale |
+| 工具 | License | 决策 | 理由 |
 |---|---|---|---|
-| koide3/small_gicp | MIT | **PRIMARY** | JOSS 2024;lightweight GICP/VGICP;异构点密度;aarch64 source-build |
-| Open3D | MIT | **CO-PRIMARY (evidence)** | ICP/NDT + Python viz;Orin source-build(no CUDA) |
-| TIER IV CalibrationTools lidar-lidar | GPL-3.0 | REJECTED — REFERENCE | 硬门禁失败 |
-| Multi-LiCa | research code | WATCH(R3)| Jan 2025;未验证 |
-| lidar_align | BSD | WATCH | LiDAR-IMU;仅 IMU 接入时 |
-| Apollo lidar-lidar | Apache-2.0 | REJECTED — Apollo 耦合 |
-| Plane/Sphere-based 自研 | — | UTILITY | inside small_gicp 预处理 |
+| koide3/small_gicp | MIT | **主路径** | JOSS 2024;轻量 GICP/VGICP;异构点密度;aarch64 源码构建 |
+| Open3D | MIT | **共同主路径**(用作 evidence)| ICP/NDT + Python 可视化;Orin 源码构建(无 CUDA)|
+| TIER IV CalibrationTools lidar-lidar | GPL-3.0 | 拒绝 —— 仅参考 | 硬门禁不通过 |
+| Multi-LiCa | research code | 观察(R3)| Jan 2025;未验证 |
+| lidar_align | BSD | 观察 | LiDAR-IMU;仅 IMU 接入时考虑 |
+| Apollo lidar-lidar | Apache-2.0 | 拒绝 | 与 Apollo Cyber 耦合 |
+| 平面 / 球面靶自研 | —— | 工具 | small_gicp 预处理内部 |
 
-#### A.6 Time alignment
+### A.6 时序对齐
 
-| Tool | License | Decision | Rationale |
+| 工具 | License | 决策 | 理由 |
 |---|---|---|---|
-| 自研 ROS 2 bag timestamp validator + OpenCV feature-track xcorr | Apache-2.0 (OpenCV) | **PRIMARY** | 无现成 OSS 完全匹配;构建最小 |
-| Kalibr cam-IMU | BSD | CONDITIONAL | 仅 IMU 接入时 |
-| Autoware diagnostics | Apache-2.0 | WATCH | 模式参考 |
+| 自研 ROS 2 bag timestamp validator + OpenCV feature-track xcorr | Apache-2.0(OpenCV)| **主路径** | 无现成 OSS 完全匹配;构建复杂度最小 |
+| Kalibr cam-IMU | BSD | 条件触发 | 仅 IMU 接入时启用 |
+| Autoware diagnostics | Apache-2.0 | 观察 | 模式参考 |
 
-#### A.7 Online monitoring / drift(Phase 2/3 advisory)
+### A.7 在线监控 / 漂移(Phase 2/3 advisory)
 
-| Tool | License | Decision | Rationale |
+| 工具 | License | 决策 | 理由 |
 |---|---|---|---|
-| **OCaMo (moravecj)** | MIT | **PRIMARY (advisory)** | IEEE 2024;98% rotational drift accuracy;small-decal monitor |
-| **LTO (with OCaMo)** | MIT | **CO-PRIMARY (advisory)** | abrupt decalibration faster |
-| EdO-LCEC | research code | WATCH(R3)| environment-driven |
-| CalibRefine | research code | WATCH(R3)| learning-based |
-| Autoware online calibrators | Apache-2.0 | WATCH | 若采纳 Autoware sensor-kit |
+| **OCaMo(moravecj)** | MIT | **主路径**(advisory)| IEEE 2024;旋转漂移检测率 98%;small-decal 监控 |
+| **LTO**(配合 OCaMo)| MIT | **共同主路径**(advisory)| 突发去标定检测更快 |
+| EdO-LCEC | research code | 观察(R3)| 环境驱动 |
+| CalibRefine | research code | 观察(R3)| 学习类 |
+| Autoware online calibrators | Apache-2.0 | 观察 | 若采纳 Autoware sensor-kit 时启用 |
 
-#### A.8 Reference architectures
+### A.8 参考架构
 
-| Stack | License | Decision | What we adopt vs reject |
+| Stack | License | 决策 | 采纳 vs 拒绝 |
 |---|---|---|---|
-| **Autoware Calibration Tools** | Apache-2.0 (core);TIER IV is GPL-3.0 | REFERENCE ONLY | Adopt: sensor-kit/frame 约定 + manager UI pattern. Reject: GPL-3.0 TIER IV 作为 primary |
-| **Apollo Cyber + calibration** | Apache-2.0 | REFERENCE ONLY | Adopt: "calibration service + validation report" 概念. Reject: Apollo Cyber 中间件耦合 |
-| **NVIDIA DriveWorks** | Proprietary | REJECTED | 闭源;仅公开文档 reference |
-| **OpenCalib/PJLab** | Apache-2.0 | REFERENCE TAXONOMY ONLY | Adopt: 子问题分类. Reject: maintenance stale |
-| **RoboSense vendor SDK** | Proprietary | UTILITY | 健全性 check 用 |
-| **Livox vendor SDK** | Vendor | N/A | M1P/Helios 是 RoboSense |
+| **Autoware Calibration Tools** | Apache-2.0(core);TIER IV 部分 GPL-3.0 | 仅参考 | 采纳:sensor-kit / frame 约定 + manager UI 模式。拒绝:作为主栈使用 GPL-3.0 TIER IV |
+| **Apollo Cyber + calibration** | Apache-2.0 | 仅参考 | 采纳:"calibration service + validation report" 概念。拒绝:Apollo Cyber 中间件耦合 |
+| **NVIDIA DriveWorks** | Proprietary | 拒绝 | 闭源;只参考公开文档 |
+| **OpenCalib/PJLab** | Apache-2.0 | 仅参考 taxonomy | 采纳:子问题分类。拒绝:维护停滞 |
+| **RoboSense vendor SDK** | Proprietary | 工具 | 用于健全性检查 |
+| **Livox vendor SDK** | Vendor | 不适用 | M1P/Helios 是 RoboSense |
 
-#### A.9 Learning-based / neural(R3 watch list)
+### A.9 学习类 / 神经网络(R3 观察清单)
 
-| Method | Status | Decision |
+| 方法 | 状态 | 决策 |
 |---|---|---|
-| CNN regression | Research | WATCH(R3) |
-| Differentiable projection | Research | WATCH(R3) |
-| Cross-modal transformers | Research | WATCH(R3) |
-| NeRF-based | Emerging | WATCH(R3) |
-| Gaussian splatting | Emerging | WATCH(R3) |
+| CNN regression | 研究 | 观察(R3)|
+| Differentiable projection | 研究 | 观察(R3)|
+| Cross-modal transformers | 研究 | 观察(R3)|
+| NeRF-based | 新兴 | 观察(R3)|
+| Gaussian splatting | 新兴 | 观察(R3)|
 
-#### A.10 Decision-criteria summary
+### A.10 决策准则总结
 
 ```
-PRIMARY      = license ok + maintained + aarch64 path (on-vehicle) or bench-ok + fits hard 子问题约束
-FALLBACK     = same gates pass but worse integration/coverage/reporting
-CONDITIONAL  = becomes PRIMARY iff R0 fact (lens suffix, IMU adoption) changes
-REFERENCE    = adopt patterns, not the tool (license or coupling forbids)
-WATCH(R3)    = research-grade; revisit when more validation exists
-REJECTED     = hard license-gate fail OR rig-mismatch OR superseded
-UTILITY      = library used inside primary tool; or vendor read API; not separately ranked
+主路径(PRIMARY)    = license 合格 + 维护活跃 + aarch64 路径(on-vehicle)或 bench 可用 + 满足子问题硬约束
+备路径(FALLBACK)   = 同样过门禁,但集成 / 覆盖 / 残差报告稍弱
+条件触发(COND.)    = R0 事实(镜头型号、IMU 接入等)变化时才升为主路径
+参考(REFERENCE)    = 采纳模式,不接入工具本身(license 或耦合不允许)
+观察(WATCH R3)     = 研究级;待更多验证再回头看
+拒绝(REJECTED)     = 硬 license 门禁失败 / 与 rig 不匹配 / 已被取代
+工具(UTILITY)      = 在主路径工具内部使用的库 / 厂家读取 API;不单独排名
 ```
 
-#### A.11 Production hardening dependencies
+### A.11 生产加固依赖
 
-| Dependency | Used for | Notes |
+| 依赖 | 用于 | 备注 |
 |---|---|---|
-| `hmac` (stdlib) | §12 signing | FIPS-approved;SHA-256 |
-| `hashlib` (stdlib) | §12 + §4 content hashing | Same |
-| 1Password / git-crypt / k8s secrets | §12 key custody | 选一 in R0 |
-| GitHub Actions encrypted env vars | §12 production CI key | 或等价 CI |
-| `ast` (stdlib) | §11 anti-stereo scanner | 无外部 dep |
-| GitHub branch protection / pre-receive hook | §12 traffic-light 强制 | per-platform |
-| YAML schema validator(jsonschema or pydantic) | §11 + §13 schema checks | jsonschema 已在 pyproject |
-| Cron scheduler | §5 trigger audit + §14 nightly contract tests | project CI |
+| `hmac`(stdlib)| §12 签名 | FIPS-approved;SHA-256 |
+| `hashlib`(stdlib)| §12 + §4 内容 hash | 同 |
+| 1Password / git-crypt / k8s secrets | §12 密钥托管 | R0 选定一种 |
+| GitHub Actions 加密环境变量 | §12 生产 CI 密钥 | 或等价 CI |
+| `ast`(stdlib)| §11 anti-stereo 扫描器 | 无外部依赖 |
+| GitHub branch protection / pre-receive hook | §12 traffic-light 端强制 | 按平台 |
+| YAML schema validator(jsonschema 或 pydantic)| §11 + §13 schema 检查 | jsonschema 已在 pyproject |
+| Cron 调度器 | §5 触发审计 + §14 nightly contract test | 项目 CI |
 
 ---
 
 ## 历史:迭代对抗循环轨迹
 
-| Round | Findings | Trajectory |
+| 轮次 | 发现 | 走向 |
 |---|---|---|
-| 1 | 2 BLOCKER + 5 MAJOR + 1 MINOR + missed alts + loopholes | Real calibration-domain bugs(hardware spec wrong, anti-stereo missing, …) |
-| 2 | 1 BLOCKER + 4 MAJOR + 1 MINOR + missed alts + loopholes | Convergence — real bugs fixed |
-| 3 | 0 BLOCKER + 5 MAJOR + 2 MINOR | Still on real concerns |
-| 4 | 2 BLOCKER + 12 MAJOR + 4 MINOR | Diverged — entered production-hardening territory (user opted in via option C) |
-| 5 | 3 MAJOR + 2 MINOR | Production hardening converging |
-| 6 | **AGREED** — only MINORs remain(process / integration / "next layer" risks) | Loop terminates |
+| 1 | 2 BLOCKER + 5 MAJOR + 1 MINOR + 漏掉的备选 + 漏洞 | 真实的标定领域 bug(硬件 spec 错误、anti-stereo 契约缺失,等)|
+| 2 | 1 BLOCKER + 4 MAJOR + 1 MINOR + 漏掉的备选 + 漏洞 | 收敛中 —— 真实 bug 已修 |
+| 3 | 0 BLOCKER + 5 MAJOR + 2 MINOR | 仍在真实问题域 |
+| 4 | 2 BLOCKER + 12 MAJOR + 4 MINOR | 发散 —— 进入生产加固领域(用户通过 option C 选入)|
+| 5 | 3 MAJOR + 2 MINOR | 生产加固收敛中 |
+| 6 | **AGREED** —— 仅剩 MINOR(流程 / 集成 / "下一层" 风险)| 循环终止 |
 
-接受的 MINOR(documented in v6):
-- HMAC replay-before-expiry(operational mitigation:1h + commit binding)
-- Override evidence semantic relevance(process checklist,not mechanical)
-- AST scanner cosmic-edge gaps(off-repo + 非 Python out of scope by design)
-- Migration ceremony schedule friction(rate-limited to ≤1/quarter)
+接受的 MINOR(在 v6 备案):
+- HMAC replay-before-expiry —— 运营缓解:1h expiry + commit 绑定
+- override evidence 语义相关性 —— 走流程清单,非纯机械检查
+- AST scanner 极端边界(repo 外 + 非 Python 消费者)—— 设计上 out of scope
+- 迁移仪式排期摩擦 —— 限速到 ≤1 次/季度

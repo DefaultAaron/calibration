@@ -10,22 +10,22 @@
 ## §1 门禁规则总览
 
 ```
-R0 (11 prerequisites, Gate A/A'/B/C — see §2)
+R0(11 个阻断项,分 Gate A/A'/B/C —— 详 §2)
    ↓
-Phase 1a (REQUIRED)                           —— blocks Phase 2 entry
-   ├── 1a.C  Camera calibration  (cam intrinsics + Cam-W↔Cam-T projection extrinsic)
-   ├── 1a.L  LiDAR calibration   (multi-LiDAR rig tree: M1P + 2× Helios 32)
-   └── 1a.T  Time alignment validation
-   ↓                                          ↘
-Phase 2 (entered after 1a)                     Phase 1b (BEST PRACTICE, parallel)
-   ├── camera-only / LiDAR-only monitoring     ├── 1b.X  Cam ↔ LiDAR extrinsics
-   └── degraded fusion off                     └── 1b.Y  Rig tree closure validation
-   ↓                                          ↙
-Phase 3 (after 1a + Phase 2 baseline)         When 1b completes → Phase 2 fusion-aware monitoring (OCaMo) enabled
-   └── trigger-driven maintenance
+Phase 1a(REQUIRED,门禁 Phase 2 进入)
+   ├── 1a.C  相机标定(内参 + Cam-W↔Cam-T projection 外参)
+   ├── 1a.L  LiDAR 标定(多 LiDAR rig tree:M1P + 2× Helios 32)
+   └── 1a.T  时序对齐验证
+   ↓                                              ↘
+Phase 2(1a 完成后进入)                            Phase 1b(BEST PRACTICE,并行,不门禁)
+   ├── 仅相机 / 仅 LiDAR 监控                       ├── 1b.X  Cam ↔ LiDAR 外参
+   └── 退化模式:fusion 关闭                         └── 1b.Y  Rig tree 闭环验证
+   ↓                                              ↙
+Phase 3(1a + Phase 2 baseline 后)             1b 完成 → Phase 2 fusion-aware 监控(OCaMo)启用
+   └── 触发驱动的维护性重标定
 ```
 
-**关键含义**: Phase 2 / Phase 3 / 部署可以在没有 cross-calibration 的情况下进行,代价是 fusion / LiDAR-aided 距离 GT / OCaMo monitoring 不可用。Cross-calibration 完成后这些能力**逐项启用**,无需重新进入 Phase 1。
+**关键含义**:Phase 2 / Phase 3 / 部署可以在**没有** cross-calibration 的情况下推进,代价是 fusion / LiDAR-aided 距离 GT / OCaMo 监控暂不可用。Cross-calibration 完成后,这些能力**逐项**启用,**无需**重新进入 Phase 1。
 
 ## §2 R0 阻断项 — 单一权威清单(必须 closure)
 
@@ -38,8 +38,8 @@ Phase 3 (after 1a + Phase 2 baseline)         When 1b completes → Phase 2 fusi
 
 | # | 阻断项 | Gate | 影响范围 | 状态 |
 |---|---|---|---|---|
-| R0.1 | 镜头变体 / FOV 实物确认 | A | 1a.C, 1b.X(锁定畸变模型类) | 待办 |
-| R0.2 | Vendor intrinsic 读取方法 + ISP-in-flight 澄清 | A | 1a.C(factory-intrinsic 主路径) | 待办 |
+| R0.1 | 镜头变体 / FOV 实物确认 | A | 1a.C, 1b.X(锁定畸变模型类) | **部分 closure (2026-05-14)** — 两通道均 SG8S-AR0820C-5300-G2A(同 sensor 异镜头);镜头变体 = H120(Cam-W,实测 ~90°)+ H60(Cam-T,实测 ~54°);畸变模型 = OpenCV `CALIB_RATIONAL_MODEL`(rational radtan)。**剩余**:R2 SOP §2.1 修订;实物 4 只相机 SN ↔ baseline(50mm/250mm)+ vehicle 映射登记。 |
+| R0.2 | Vendor intrinsic 读取方法 + ISP-in-flight 澄清 | A | 1a.C(factory-intrinsic 主路径) | **部分 closure (2026-05-14)** — I2C 读取已 demonstrate(slave `0x51` EEPROM, 8-bit addr `0xA2` per SG8S 数据手册 + 2-byte 内部地址 + 顺序读;`i2ctransfer -y -f <bus> w2@0x51 <hi> <lo> r<n>`);4 只生产相机工厂内参已下载到 `calibrations/camera_intrinsic/`,RMS ≤ 0.012 px。重标定可行性已确认(详 `calibration_scope.md` §一 "重标定 / Distortion correction 可行性"):**Path A 外部重标定**(OpenCV `CALIB_RATIONAL_MODEL` → `intrinsic_source: project_recal`,不写回相机)= 推荐 fallback;**Path B EEPROM 写回**= 厂家服务(`Sales@sensing-world.com`),自研写回风险高,不在本期立项。**剩余**:(a) ISP eWARP-in-flight apply 状态(GW5300 ISP 有此能力但 SG8S 默认是否启用未声明 → 测试场拍直线特征验证);(b) `scripts/import_factory_intrinsic.py` 将 raw `.txt` 转 §二 §A YAML schema 并归档到 `runs/intrinsic/factory_intrinsics/`(即 1a.C.W1 / T1 的实施)。 |
 | R0.3 | ROS 发行版 + bench vs on-vehicle 部署拆分 | A | 1a.L, 1b.X(DVLC / small_gicp / Open3D aarch64 path) | 待办 |
 | R0.4 | GPL-3.0 工具法律立场 | A' | 仅 1b.X(TIER IV CalibrationTools bench 使用?1a 主栈不含 GPL 工具) | 待办 |
 | R0.5 | 1b 远距 retroreflective AprilTag 靶硬件 | A' | 仅 1b.X.M1P Cam-T↔M1P(0.5m×0.5m retroreflective 3M DG3;详 [`workflow_v1.md`](workflow_v1.md) §10)。1a 相机标定使用普通 ChArUco / AprilTag(打印件即可,不计 R0) | 待办 |
@@ -63,7 +63,7 @@ R0 项编号(R0.1-R0.11)与 gate 分类**正交**:gate 反映依赖关系,编号
 
 ## §3 Phase 1a — REQUIRED(门禁 Phase 2)
 
-### 1a.C 相机标定(blocks Phase 2)
+### 1a.C 相机标定(门禁 Phase 2)
 
 按 baseline 各跑一次(50mm + 250mm 各一套);两套结果独立。
 
@@ -71,14 +71,15 @@ R0 项编号(R0.1-R0.11)与 gate 分类**正交**:gate 反映依赖关系,编号
 
 | 子任务 | 工具 | 产出 | 通过判据 |
 |---|---|---|---|
-| 1a.C.W1 — Cam-W 工厂内参读取 + archive | Vendor read API → factory_intrinsic_archive | `runs/intrinsic/factory_intrinsics/<cam_w_serial>.yaml` | YAML schema valid;`spec_artifact_hash` logged |
-| 1a.C.W2 — Cam-W 工厂内参验证 | OpenCV ChArUco + fixed-intrinsic 重投影 | `runs/intrinsic/cam_w_<run_id>/residuals.json` + published_matrix | Angular residual P95 < 0.5px @ 1920×1536 native;train/holdout split;holdout RMS ≤ 1.5× train RMS |
-| 1a.C.W3 — Cam-W 重标定 fallback | OpenCV `calibrateCamera` (radtan;or camodocal if fisheye/omni per R0.1) | published_matrix `intrinsic_source=project_recal` | 同上 + recal_reason 字段必填 |
-| 1a.C.T1 — Cam-T 工厂内参读取 + archive | 同 W1 | `runs/intrinsic/factory_intrinsics/<cam_t_serial>.yaml` | 同 W1 |
-| 1a.C.T2 — Cam-T 工厂内参验证 | OpenCV ChArUco @ 3840×2160 高分辨率调参 | 同 W2 | 同 W2 @ 3840×2160 native;**仅白天 / 连续光源** (no LFM) |
-| 1a.C.T3 — Cam-T 重标定 fallback | 同 W3,but high-res tuned | 同 W3 | 同 W3 |
+| 1a.C.W1 — Cam-W 工厂内参读取 + archive | I2C `0x51` EEPROM read(详 calibration_scope.md §一)→ raw `.txt` 进 `calibrations/camera_intrinsic/` → `scripts/import_factory_intrinsic.py` 转 §二 §A schema | `runs/intrinsic/factory_intrinsics/<cam_w_serial>.yaml` | YAML 通过 §二 §A 必填字段(`artifact_kind`, `sensor{channel, serial, lens_variant}`, `intrinsic_source`, `factory_doc_ref`, `factory_rms_px`, `read_at`, `read_method`, `raw_dump_sha256`, `coefficients{FX,FY,CX,CY,K1..K6,P1,P2}`, `provenance`); raw `.txt` 的 SHA-256 logged 在 `raw_dump_sha256` 字段;factory RMS ≤ 0.5 px(本批 4 只均 ≤ 0.012 px,远低于阈值) |
+| **1a.C.ISP0 — ISP 输出域分类**(blocks W2/W3/T2/T3 — 见本节总门禁) | 测试场拍含直线特征(墙角 / 标线 / 棋盘)YUV 帧,查角点弯曲与否 | `runs/intrinsic/<run_id>/isp_domain.txt` = `raw_distorted \| isp_dewarped` | 单选写入完成;每只相机一次;后续 published_matrix `provenance.isp_output_domain` 必填该值(详 calibration_scope.md §一 ISP eWARP) |
+| 1a.C.W2 — Cam-W 工厂内参验证(H120 lens) | OpenCV ChArUco + fixed-intrinsic 重投影 @ 3840×2160 — **前置:1a.C.ISP0 完成,且 `isp_output_domain = raw_distorted`**;若 `isp_dewarped` → 走 R0.11 重新定义的 dewarped-domain 判据(blocks until R0.11 closure) | `runs/intrinsic/cam_w_<run_id>/residuals.json`(canonical schema [`workflow_v1.md`](workflow_v1.md) §7)+ published_matrix(含 `provenance.isp_output_domain`) | `normalized_px_residual.p95 < 0.5 px @ 3840×2160 native`;train/holdout split;holdout 值 ≤ 1.5× train;**仅日光 / 连续光源**(AR0820 无 LFM) |
+| 1a.C.W3 — Cam-W 重标定 fallback | OpenCV `calibrateCamera` w/ `CALIB_RATIONAL_MODEL`(畸变模型已由 R0.1 锁定为 rational radtan,见 calibration_scope.md §一)— **前置:1a.C.ISP0 完成**(recalibration 也需要知道 YUV 像素域;raw_distorted 用现行流程;isp_dewarped 走 R0.11) | published_matrix `intrinsic_source=project_recal`(含 `provenance.isp_output_domain`) | 同 W2 + `recal_reason` 字段必填 |
+| 1a.C.T1 — Cam-T 工厂内参读取 + archive | 同 W1(I2C `0x51` EEPROM + import script) | `runs/intrinsic/factory_intrinsics/<cam_t_serial>.yaml` | 同 W1 字段集 |
+| 1a.C.T2 — Cam-T 工厂内参验证(H60 lens) | OpenCV ChArUco @ 3840×2160 高分辨率调参 — **前置:1a.C.ISP0 完成,语义同 W2** | 同 W2 | 同 W2(同 3840×2160 native);**仅日光 / 连续光源**(AR0820 无 LFM,与 Cam-W 同 sensor 同约束) |
+| 1a.C.T3 — Cam-T 重标定 fallback | 同 W3,but H60 lens tuning — **前置:1a.C.ISP0 完成** | 同 W3 | 同 W3 |
 
-**1a.C.intrinsic 门禁**:`(W2 OR W3) AND (T2 OR T3)` 通过。
+**1a.C.intrinsic 门禁**:`1a.C.ISP0 AND (W2 OR W3) AND (T2 OR T3)` 通过 — ISP 域分类是绝对前置,无论走工厂验证(W2/T2)还是重标定(W3/T3)路径。
 
 #### 1a.C.extrinsic — Cam-W ↔ Cam-T projection-only(per baseline)
 
@@ -95,7 +96,7 @@ R0 项编号(R0.1-R0.11)与 gate 分类**正交**:gate 反映依赖关系,编号
 
 `1a.C.intrinsic` AND `1a.C.extrinsic` 全部通过 → 相机标定完成,该 baseline 的 cam-only 路径可部署。
 
-### 1a.L LiDAR 标定(blocks Phase 2)
+### 1a.L LiDAR 标定(门禁 Phase 2)
 
 LiDAR 厂家通常出厂校准 intrinsics(beam angle correction / timing offset / intensity);本项目主要做**多 LiDAR rig tree extrinsic**。
 
@@ -108,7 +109,7 @@ LiDAR 厂家通常出厂校准 intrinsics(beam angle correction / timing offset 
 
 **1a.L 总门禁**:1a.L.1 AND 1a.L.2 AND 1a.L.3 AND 1a.L.4 通过。
 
-### 1a.T 时序对齐验证(blocks Phase 2)
+### 1a.T 时序对齐验证(门禁 Phase 2)
 
 | 子任务 | 工具 | 产出 | 通过判据 |
 |---|---|---|---|
@@ -128,27 +129,29 @@ Phase 1a complete = 1a.C complete AND 1a.L complete AND 1a.T complete
                   AND R0 Gate B closure (R0.9 integration v0_protocol.md signed off)
 ```
 
-R0.8 is what makes "atomic publisher (§12)" a concrete fail-closed code path rather than an aspiration; without R0.8 the gate "all matrices through atomic publisher" is non-decidable and Phase 1a is blocked at publication step, regardless of how many 1a.C/1a.L/1a.T tasks have run.
+R0.8 是把 "atomic publisher(§12)" 从一句口号变成可执行 fail-closed 代码路径的那一项;没有 R0.8,门禁条件 "all matrices through atomic publisher" 就**不可判定**,Phase 1a 即使 1a.C/1a.L/1a.T 全跑完,也会卡在发布这一步无法通过门禁。
 
 ## §4 Phase 1b — BEST PRACTICE(parallel,**不**门禁 Phase 2)
 
-Cross-calibration 提供 fusion / LiDAR-aided 距离 GT / OCaMo drift monitoring 等能力。Phase 1a 完成后可立即推进 Phase 2(degraded mode without cross-cal);1b 子任务**逐项**完成即逐项启用对应能力。
+Cross-calibration 提供 fusion / LiDAR-aided 距离 GT / OCaMo 漂移监控等能力。Phase 1a 完成后可立即推进 Phase 2(无 cross-cal 时进入 degraded mode);1b 子任务**逐项**完成即逐项启用对应能力。
 
 ### 1b.X.M1P — Cam ↔ M1P extrinsic(per baseline)
 
+**全节方向约定**:所有 `cam_to_lidar` 矩阵存 `T_cam←lidar`(matrix key 固定为 `T_cam_from_lidar`,`transform_direction` 字段必填,详 [`calibration_scope.md`](calibration_scope.md) §二 设备 ID 表 `cam_to_lidar` 行);**残差度量在图像 px 域**(`normalized_px_residual`,canonical schema 详 [`workflow_v1.md`](workflow_v1.md) §7);**优化方向 = LiDAR → Camera**(详 [`workflow_v1.md`](workflow_v1.md) §1 †)。
+
 | 子任务 | 工具 | 产出 | 通过判据 | 启用能力 |
 |---|---|---|---|---|
-| 1b.X.M1P.50.W — 50mm Cam-W ↔ M1P | Target-based OpenCV + retro AprilTag(§10 pilot gate 必须先通过) | `matrix_kind: cam_to_lidar` published | LiDAR 点投影到 Cam-W 中位 px err < 2px @ 5-30m | 50mm 车型 Cam-W ↔ M1P fusion |
+| 1b.X.M1P.50.W — 50mm Cam-W ↔ M1P | Target-based OpenCV + retro AprilTag(§10 pilot gate 必须先通过);优化 `T_cam←lidar` | `matrix_kind: cam_to_lidar` published(含 `transform_direction: T_cam_from_lidar`) | `normalized_px_residual.p50 < 2 px` @ 5-30m;LiDAR 靶点投影到 Cam-W 图像域 | 50mm 车型 Cam-W ↔ M1P fusion |
 | 1b.X.M1P.50.T — 50mm Cam-T ↔ M1P | 同上,large/far tag per §10 spec | 同上 | 同上 + 必填 DVLC target-less held-out cross-check | 50mm 车型 Cam-T ↔ M1P fusion(远距 TL 距离 GT) |
 | 1b.X.M1P.250.{W,T} — 250mm 同上 | 同上 | 同上 | 同上 | 250mm 车型对应 fusion |
 
 ### 1b.X.Helios — Cam ↔ Helios 派生 + 闭环
 
-**禁止直接标定** Cam ↔ Helios(under-mirror mount,无前向 cam 重叠)。通过 rig tree 派生:
+**禁止直接标定** Cam ↔ Helios(under-mirror mount,无前向 cam 重叠)。通过 rig tree 链式派生(方向均为 `T_destination←source`,与全项目 `T_cam_from_lidar` 约定一致):
 
 ```
-T_cam_helios_L = T_cam_M1P @ T_M1P_helios_L
-T_cam_helios_R = T_cam_M1P @ T_M1P_helios_R
+T_cam←Helios_L = T_cam←M1P @ T_M1P←Helios_L
+T_cam←Helios_R = T_cam←M1P @ T_M1P←Helios_R
 ```
 
 | 子任务 | 产出 | 通过判据 | 启用能力 |
@@ -199,7 +202,7 @@ T_cam_helios_R = T_cam_M1P @ T_M1P_helios_R
 | 3.3 Extrinsic change protocol | 1a + 任何 1b 完成 | 与 traffic-light maintainer(本人)对齐 | `docs/integration/extrinsic_change_protocol.md` |
 | 3.4 Maintenance schedule(cron) | 3.1 + 3.2 | scheduled_monthly cron deployment | per-baseline cron 配置 |
 
-## §7 Production Hardening(parallel,ongoing,任何阶段都可并行推进)
+## §7 生产加固(并行,持续推进,任何阶段都可同步进行)
 
 | 子任务 | 前置条件 | 产出 |
 |---|---|---|
