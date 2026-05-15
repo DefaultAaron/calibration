@@ -32,7 +32,7 @@
 - [ ] A.1.1 Python ≥ 3.11 + `uv`(`uv sync` 通过)
 - [ ] A.1.2 Git + LFS(若任何 capture 走 LFS)
 - [ ] A.1.3 OpenCV w/ contrib(`opencv-contrib-python` ≥ 4.10;ChArUco / AprilTag detectors)
-- [~] A.1.4 ROS 发行版(**R0.3 部分 closure 2026-05-15** — bench DVLC = Humble + `linux/amd64` 仿真路径已锁定,详 `docs/ops/docker_setup.md` §0 + task_breakdown §2 R0.3;**剩余**:Humble vs Jazzy 最终 distro 锁定(`R0.3(a)` —— 影响 Kalibr Docker / apriltag_ros / Autoware 标定工具的统一 distro 选择)+ Orin on-vehicle 部署矩阵(`R0.3(b)`;DVLC 不上车,small_gicp / Open3D 待 R0.8 后随 Orin 一并决定;bench 与 Orin 不一定同 distro,旧"统一 distro"假设已 obsolete)
+- [x] A.1.4 ROS 发行版 = **ROS 2 Humble(Ubuntu 22.04)** —— **R0.3 closed(2026-05-15,用户锁定 distro)**。项目全局 distro:bench DVLC 容器 = Humble(`koide3/gtsam_docker:humble`,`linux/amd64` 仿真,详 `docs/ops/docker_setup.md` §0);bench Kalibr 容器 = ROS 1 Noetic(Kalibr 未迁 ROS 2,与本决策解耦);Orin 车端 native = Humble(需 JetPack 6 / L4T r36;见 §A.5 A.5.1)。容器运行时 = OrbStack。**非 R0.3 的后续工作**(不阻断 R0.3 closure):Orin Phase 2/3 部署矩阵 detail = Phase 1 closure 后随 Phase 2 规划写 `docs/ops/orin_deployment.md`;DVLC bench Docker OrbStack 仿真首次实测 perf = Gate A'(`dependencies.md` §7 "DVLC bench 构建通过" 项),不阻断 Phase 1a。
 - [ ] A.1.5 `linuxptp`(`ptp4l` + `phc2sys`)on bench + Orin;PTP master 源(GPS 模块 / bench switch)
 - [ ] A.1.6 I2C tools(`i2c-tools` 含 `i2ctransfer`)on bench host + Orin;`/dev/i2c-N` udev 规则
 - [ ] A.1.7 NumPy / SciPy / Pandas(残差统计 + 互相关)
@@ -87,14 +87,18 @@
 - [ ] A.4.8 远距标定段(Cam-T 5-30 m;Stage 5.T 起步,Stage 3c 远点位补充)
 - [ ] A.4.9 车型 × 2 baseline:50mm(license plate)+ 250mm(**stale 2026-05-15: CAD 实测 cab front-low,z ≈ 1173 mm,**不是** roof**;详 `docs/hardware/vehicle_mount.md` 与 hardware_rig_state.md;R0.6/R0.7 sweep 后批量更正);**每 baseline 一套 2 相机(1 Cam-W + 1 Cam-T)**;两 baseline 合计 4 只生产相机 + 对应 LiDAR rig
 
-### A.5 Orin on-vehicle 部署矩阵(R0.3 决定后细化)
+### A.5 Orin on-vehicle 部署矩阵(R0.3(b):Phase 1 边界已 closed;Phase 2/3 detail deferred)
 
-约定:**标定计算 = bench 上**;**Orin = 矩阵 consumer + 时序保持 + 可选热复测**。任何 published_matrix 写入由 bench 经 `publish_matrix.py` 流转到 traffic-light;Orin 不直接写矩阵。
+**R0.3(b) closure 状态(2026-05-15)**:本节表是 Orin 部署矩阵的 **Phase 1 边界权威**。**Phase 1(1a + 1b)标定计算全部在 bench,无任何 Phase 1 步骤的 critical path 经过 Orin**。工厂内参 I2C/EEPROM 读取由 **R0.2**(独立 R0 项,已 demonstrate)覆盖,跑在"接了相机 GMSL 链路的主机"上 —— 下表把该读取的**主路径定为 bench**(配 GMSL 采集卡 / USB converter;Sensing CCG3-4H/8H 采集卡或 SG8-U30-GMSL2 USB converter),Orin 侧为可选(热复测);究竟用 bench 还是 Orin 读是采集 rig 拓扑细节,不改变 "Phase 1 计算在 bench" 的结论。Phase 2/3 完整组件 placement(在线优化 / OCaMo / drift 监控)+ 详细 `docs/ops/orin_deployment.md` **deferred 到 Phase 1 closure 后**,非 Gate A / 非 Gate A'。
+
+约定:**标定计算 = bench 上**;**Orin = 矩阵 consumer + 时序保持 + 可选热复测**。工厂内参 I2C 读取主路径在 bench(配 GMSL 采集硬件),见下表 `i2c-tools` 行。任何 published_matrix 写入由 bench 经 `publish_matrix.py` 流转到 traffic-light;Orin 不直接写矩阵。
+
+容器运行时:**bench = OrbStack**(详 `docs/ops/docker_setup.md` §0);**Orin = aarch64 Linux native + Docker(若需)** —— Orin 上 ROS 2 Humble 为 native 安装(非 macOS 那种容器隔离),bench 与 Orin 是不同 host 形态但共用 Humble distro。
 
 | 工具 / artifact | Bench (host) | Orin (on-vehicle) | 备注 |
 |---|---|---|---|
 | Python + uv | ✓ | ✓ | aarch64 wheel 验证:opencv-contrib / numpy / scipy / pandas |
-| ROS 2(R0.3 锁定 distro) | ✓ | ✓ | bench / Orin 同 distro |
+| ROS 2 Humble | ✓(容器内) | ✓(native) | 全局 distro = Humble(R0.3 closed);bench 在 Docker 容器内,Orin native 安装 |
 | `linuxptp`(`ptp4l` + `phc2sys`) | ✓(可作 master) | ✓(slave;Orin 时钟同步关键) | Orin 必须 PTP 同步,否则 1a.T fail |
 | `rslidar_sdk` | ✓ | ✓ | aarch64 build path;运行时点云入口 |
 | `i2c-tools` / `i2ctransfer` | ✓(主路径:EEPROM 读) | (✓ 可选,热复测) | bench 是工厂内参读取的主路径 |
@@ -108,9 +112,9 @@
 | HMAC secret(`CALIB_PUBLISH_SECRET`) | ✓(secret store) | — | Orin 不持有发布密钥 |
 | Anti-stereo AST scanner | ✓(CI) | — | bench / CI only |
 
-Orin 部署清单(R0.3 closure 后写入 `docs/ops/orin_deployment.md`,本节即骨架):
+Orin 部署清单(Phase 2/3 detail 写入 `docs/ops/orin_deployment.md`,Phase 1 closure 后落地;本节即骨架):
 
-- [ ] A.5.1 JetPack / L4T 版本锁定 + ROS 2 distro 兼容矩阵
+- [ ] A.5.1 JetPack / L4T 版本锁定 —— **目标:JetPack 6(L4T r36)提供 Ubuntu 22.04 native,匹配 ROS 2 Humble**(R0.3 锁定 distro)。若车端实际为 JetPack 5(Ubuntu 20.04),Humble 须经容器或换 distro —— 该冲突在 A.5.1 closure 时确认 Orin 实际 JetPack 版本后解决(属 Phase 2/3 部署工作,不阻断 Phase 1)
 - [ ] A.5.2 aarch64 wheel 验证:`opencv-contrib-python`, `numpy`, `scipy`, `open3d`(如需)
 - [ ] A.5.3 `linuxptp` 启动单元 + Orin 时钟同步配置(`phc2sys -a -rr`)
 - [ ] A.5.4 GMSL deserializer + I2C bus udev 规则(若 Orin 接相机直连)
@@ -199,7 +203,7 @@ Orin 部署清单(R0.3 closure 后写入 `docs/ops/orin_deployment.md`,本节即
 - [ ] R0.1 镜头变体 / FOV 实物确认(SOP §2.1 修订 + 4 只相机 SN ↔ baseline ↔ vehicle 映射)
 - [ ] R0.2(a) ISP eWARP-in-flight apply 状态测试(直线特征拍摄)
 - [ ] R0.2(b) `scripts/import_factory_intrinsic.py`(raw `.txt` → §二 §A YAML schema)
-- [ ] R0.3 ROS 发行版 + bench vs on-vehicle 部署拆分
+- [x] R0.3 ROS 发行版 + bench vs on-vehicle 部署拆分 —— **closed 2026-05-15**:distro = ROS 2 Humble + Ubuntu 22.04(用户锁定);Phase 1 标定计算全在 bench,Orin 不在 Phase 1 critical path(§A.5)。非 R0.3 的后续工作(不阻断 R0.3 / Phase 1a):Orin Phase 2/3 部署矩阵 detail = deferred;DVLC bench Docker OrbStack 仿真首次实测 perf = Gate A'(详 task_breakdown §2 R0.3)
 - [ ] R0.6(a) `base_link` 纵向参考点几何定义
 - [ ] R0.6(d) +y 方向 REP-105 校核
 - [ ] R0.6(e) 全 rig 范围决策(`TL_subset` vs `full_11_sensor_rig`)

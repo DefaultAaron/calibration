@@ -1,8 +1,8 @@
-# Docker 运行手册 (docker_setup.md)
+# 容器运行手册 (docker_setup.md)
 
-Bench 主机(macOS)上为 Kalibr 与 DVLC 构建并运行 Docker 镜像的 step-by-step 流程。两个镜像隔离运行(不要合并 —— ROS 1 与 ROS 2 不共存),所有 ROS / GTSAM / Ceres / PCL 等 C++ 系统级依赖都封装在容器内部,**macOS 宿主只需要 Docker daemon + Python `uv` venv**(已就绪)。
+Bench 主机(macOS)上为 Kalibr 与 DVLC 构建并运行容器镜像的 step-by-step 流程。两个镜像隔离运行(不要合并 —— ROS 1 与 ROS 2 不共存),所有 ROS / GTSAM / Ceres / PCL 等 C++ 系统级依赖都封装在容器内部,**macOS 宿主只需要容器运行时 daemon(OrbStack 或 Docker Desktop)+ Python `uv` venv**(已就绪)。
 
-适用范围:本项目 Phase 1a Cam-W ↔ Cam-T extrinsic(Kalibr)+ Phase 1b Cam ↔ M1P cross-check / Phase 3 hot recheck(DVLC)。bench-only 路径;on-vehicle (Orin) 容器化策略另行评估(R0.3 closure 之后)。
+适用范围:本项目 Phase 1a Cam-W ↔ Cam-T extrinsic(Kalibr)+ Phase 1b Cam ↔ M1P cross-check / Phase 3 hot recheck(DVLC)。bench-only 路径;on-vehicle (Orin) 部署策略见 [`../planning/phase_1_checklist.md`](../planning/phase_1_checklist.md) §A.5(Phase 2/3 detail deferred)。
 
 References: [`dependencies.md`](dependencies.md) §2.1(主栈 license + deployment 矩阵)· [`../planning/workflow_v1.md`](../planning/workflow_v1.md) §8(production-hardening + SuperGlue 硬门禁)· [`../../CLAUDE.md`](../../CLAUDE.md)(OSS-first 原则)。
 
@@ -11,9 +11,30 @@ References: [`dependencies.md`](dependencies.md) §2.1(主栈 license + deployme
 ## §0 前置条件
 
 - macOS(Intel 或 Apple Silicon 皆可)
-- Docker Desktop ≥ 4.20(包含 `docker compose` v2;`docker-compose` v1 兼容垫片可用)
+- **容器运行时:OrbStack(本项目选定,推荐)或 Docker Desktop ≥ 4.20** —— 见下方 "容器运行时选择"
 - 至少 20 GB 可用磁盘空间(Kalibr 镜像 ~3 GB + DVLC 镜像 ~5-8 GB + 中间层 cache)
 - `calibration` 仓已 clone,`kalibr/` 与 `direct_visual_lidar_calibration/` 顶层目录存在
+
+### 容器运行时选择(2026-05-15:本项目选定 OrbStack)
+
+本项目 bench 容器运行时选定 **OrbStack**(macOS 上 Docker Desktop 的替代品,完整 Docker CLI / API 兼容)。对本项目 Apple Silicon + DVLC amd64 仿真的工作负载,OrbStack 相对 Docker Desktop 的优势:
+
+下表数字均为 **vendor-claimed / 一般经验值,非本项目实测**;首次 §4 实跑后可在 cycle archive perf log 回填本机实测值。
+
+| 维度 | Docker Desktop | OrbStack |
+|---|---|---|
+| Rosetta x86_64 仿真 | 默认关闭,需 Settings 手动开启(本节后续 ARM64 核验一节正是这个坑) | **默认开启** —— 无开关可忘 |
+| 闲时内存占用 | 较大(数 GB 级 VM 常驻;vendor 文档与社区普遍报告) | 显著更低(轻量 VM;OrbStack 官网宣称) |
+| daemon 启动 | 数十秒级(冷启动) | 数秒级(OrbStack 官网宣称) |
+| macOS volume I/O | osxfs / VirtioFS | VirtioFS,大目录(`data/` + `runs/`)一般更快(OrbStack 官网宣称) |
+| Docker CLI 兼容 | 完整 | 完整(OrbStack 设计目标 = Docker API 平价)—— 本 runbook 所有 `docker build` / `docker run` / `docker buildx imagetools inspect` 命令不变 |
+| `host.docker.internal`(XQuartz DISPLAY) | 支持 | 支持(OrbStack 文档列为兼容项;XQuartz `DISPLAY=host.docker.internal:0` 路径首次跑 GUI 时实测确认) |
+
+**expected-not-verified 前提**:OrbStack 是本项目选定运行时,但上表性能数字 + Docker API 平价 + `host.docker.internal` 在本项目工作负载下均**未实测**;首次 §4.1 build + §4.2 smoke test 必须在 OrbStack 下实跑,确认 `--platform linux/amd64` 行为与预期一致(与本节后续仿真路径同一处理原则:在 §4.2/§4.3 跑通前是 expected path,不是 verified path)。该首次实跑同时产出本节要求的 perf baseline。
+
+**License 注意(adoption 前置项)**:OrbStack 个人用途免费;**freelance / business / 商业用途需购付费 license**(以 [OrbStack licensing 页](https://docs.orbstack.dev/licensing)当前条款为准)。本项目属自动驾驶研发,大概率落入需付费档 —— **OrbStack 作为本项目选定运行时,以 commercial license 由项目负责人确认 / 激活为前置**;在 license 落实前,runbook 把 OrbStack 记为 "selected pending license activation",§8 checklist 有对应核验项。runbook 不替项目断定 license 类别,也不在 license 未确认时把 OrbStack 当作 "已就绪默认"。
+
+**下文约定**:runbook 命令本身对两种运行时通用(Docker CLI 平价)。**runtime-specific 操作差异**(daemon 启动方式、Rosetta toggle、volume 转发层、registry mirror / file sharing / 内存等设置入口)分别在 **§1、§5、§7** 就地标注 —— 不是"只有 §1 + Rosetta 不同"。OrbStack 用户:Rosetta 默认开启,跳过手动 toggle;Docker Desktop 用户:按本节 ARM64 核验段说明手动开启。
 
 **上游 base image 来源(供 audit log + Apple Silicon 兼容核验)**:
 
@@ -30,7 +51,10 @@ $ docker buildx imagetools inspect koide3/gtsam_docker:humble | grep -i 'platfor
   Platform:    unknown/unknown    # attestation/SBOM blob — 不是可执行 arch
 ```
 
-只有 `linux/amd64` —— `unknown/unknown` 是 OCI attestation(SBOM 签名)blob,不可作为运行平台。**结论**:`koide3/gtsam_docker:humble` 在 Apple Silicon 上不能原生运行;Docker Desktop 会通过 amd64 仿真层执行 —— **若 Docker Desktop "Use Rosetta for x86_64/amd64 emulation on Apple Silicon" 设置打开**(Docker Desktop ≥ 4.16 提供该选项,但需要用户主动启用),仿真层走 Rosetta(M-series 上较快);未启用时,fallback 到纯 QEMU(完整但慢)。该设置在 Docker Desktop UI 中的位置随版本变化(常见于 Settings → General 或 Features in development),按当前版本搜索 "Rosetta" 字样定位。
+只有 `linux/amd64` —— `unknown/unknown` 是 OCI attestation(SBOM 签名)blob,不可作为运行平台。**结论**:`koide3/gtsam_docker:humble` 在 Apple Silicon 上不能原生运行;容器运行时会通过 amd64 仿真层执行。仿真层是 Rosetta(M-series 上较快)还是纯 QEMU(完整但慢),取决于运行时:
+
+- **OrbStack(本项目选定)**:Rosetta x86_64 仿真**默认开启**,无需任何设置 —— 这是选 OrbStack 的原因之一(详 "容器运行时选择" 表)。
+- **Docker Desktop**:Rosetta 需手动开启 —— **"Use Rosetta for x86_64/amd64 emulation on Apple Silicon" 设置**(Docker Desktop ≥ 4.16 提供该选项,默认关闭,需用户主动启用);未启用则 fallback 到纯 QEMU。该设置在 Docker Desktop UI 中的位置随版本变化(常见于 Settings → General 或 Features in development),按当前版本搜索 "Rosetta" 字样定位。
 
 **本项目对此的处理(2026-05-15 锁定;首次跑前 perf 数据待 §4.2/§4.3 实测填回)**:
 
@@ -43,7 +67,7 @@ $ docker buildx imagetools inspect koide3/gtsam_docker:humble | grep -i 'platfor
   - **Runtime mitigation**(才能解决 BA 慢)—— (ii) 把 DVLC 整套 deferred 到一台 amd64 Linux / Intel macOS bench 上跑(需重新 wire 数据流;`runs/dvlc/` 路径要镜像同步;XQuartz 与 GUI 操作迁移到该 bench);(iii) fork `gtsam_docker` 加 ARM64 multi-arch 支持 —— 这在 CLAUDE.md vendoring 边界中属"build glue + dependency pin 类的可接受修改"(只涉及 Dockerfile + base FROM,不替换核心算法 / 不改默认超参 / 不删 upstream license),但**实务成本不低**:需 license 检查、上游 GTSAM/Ceres 在 ARM64 下的二次测试、长期维护负担,需要 vetter 重新评估再启动。
 - **不要做**的事:不要试图通过 `--platform linux/arm64` 拉镜像 —— 该 manifest 不存在,会直接 pull fail;也不要在 Dockerfile 里改 `FROM` 指向其他 base —— 那会绕开 koide3 的 GTSAM 预编译,把构建成本拖到 1+ 小时,且偏离 vendoring 边界。
 
-R0.3(ROS distro + bench vs on-vehicle deployment split)的 bench-DVLC 子项以此 closure(详 [`../planning/task_breakdown.md`](../planning/task_breakdown.md) §2 R0.3 状态行)。
+**R0 关系**:R0.3(ROS distro + bench vs on-vehicle deployment split)本身 = **closed**(distro = Humble;Phase 1 标定计算全在 bench;详 [`../planning/task_breakdown.md`](../planning/task_breakdown.md) §2 R0.3 状态行)。本节锁定的 DVLC amd64 仿真路径是**策略已记录(strategy recorded),经验性 closure 仍待**首次 §4.1 build + §4.2 smoke + §4.3 BA 在 OrbStack 上跑通;该 DVLC bench Docker readiness 属 **Gate A'**(DVLC 是 Phase 1b cross-check + Phase 3,不阻断 Phase 1a),tracked by `dependencies.md` §7 Gate A' "DVLC bench 构建通过" 项 + 本 runbook §8 checklist。
 
 ```bash
 # 工作目录假设(下文所有命令默认在此运行)
@@ -56,17 +80,19 @@ ls direct_visual_lidar_calibration/docker/humble/Dockerfile
 
 ---
 
-## §1 启动 Docker daemon
+## §1 启动容器运行时 daemon
 
 ```bash
-# 启动 Docker Desktop(macOS app)
-open -a Docker
+# 启动容器运行时(macOS app)。二选一,取决于 §0 选定的运行时:
+open -a OrbStack        # OrbStack(本项目选定);通常 2-5s 内就绪
+# open -a Docker        # Docker Desktop(备选);通常 30-60s 内就绪
 
-# 等待 daemon 就绪,最多 60s,超时报错退出(避免无限挂)
+# 等待 daemon 就绪,最多 60s,超时报错退出(避免无限挂)。
+# 60s 上限对两种运行时都够(OrbStack 远快于此;Docker Desktop 冷启动接近此值)。
 SECONDS=0
 until docker info >/dev/null 2>&1; do
   if (( SECONDS >= 60 )); then
-    echo "Docker daemon did not come up within 60s — check Docker Desktop UI." >&2
+    echo "Container runtime did not come up within 60s — check OrbStack / Docker Desktop UI." >&2
     exit 1
   fi
   sleep 2
@@ -74,7 +100,7 @@ done
 docker version
 ```
 
-预期输出包含 `Client` + `Server` 两段;若 `Server` 一段报错说明 daemon 没启起来。
+预期输出包含 `Client` + `Server` 两段;若 `Server` 一段报错说明 daemon 没启起来。OrbStack 与 Docker Desktop 都提供 `docker` CLI 与 `Server` 端,本步骤对两者通用。
 
 ---
 
@@ -190,7 +216,7 @@ docker run -it --rm \
 
 ## §4 镜像 2:DVLC(Cam ↔ LiDAR target-less + Phase 3 recheck)
 
-**Base**: `koide3/gtsam_docker:humble`(上游作者 koide3 维护的中间层,内含 ROS 2 Humble + GTSAM 预构建),最终是 Ubuntu 22.04 + ROS 2 Humble。**R0.3 部分 closure(2026-05-15)**:bench DVLC = Humble image + Apple Silicon `linux/amd64` 仿真锁定(详 §0 + `../planning/task_breakdown.md` §2 R0.3 状态行);Humble vs Jazzy 最终 distro 决策 + Orin on-vehicle 部署矩阵仍待 closure。若后续 R0.3 选 Jazzy,改用 `docker/jazzy/Dockerfile` —— 注意**不是完全无脑替换**:Jazzy Dockerfile 多一段 `libpcl-dev` apt 安装,ROS setup 路径也略不同。流程**模板相同,smoke test 必须独立重跑并独立 log**。
+**Base**: `koide3/gtsam_docker:humble`(上游作者 koide3 维护的中间层,内含 ROS 2 Humble + GTSAM 预构建),最终是 Ubuntu 22.04 + ROS 2 Humble。**ROS 2 distro = Humble + Ubuntu 22.04 已锁定(R0.3(a) closed,2026-05-15)**,Humble 是 DVLC base 的固定目标 —— 不再有 Humble vs Jazzy 的选择,`docker/jazzy/Dockerfile` 不在本项目使用范围。bench DVLC = Humble image + Apple Silicon `linux/amd64` 仿真路径(详 §0 + `../planning/task_breakdown.md` §2 R0.3 状态行;策略已记录,首次 §4.1/§4.2/§4.3 跑通后经验性 closure)。
 
 **Apple Silicon emulation 警告(影响本节所有 `docker build` / `docker run` 命令)**:`koide3/gtsam_docker:humble` 没有 ARM64 manifest(详 §0 核验结果),在 Apple Silicon 上必须通过 Rosetta/QEMU 跑 amd64 仿真。本节所有命令已加 `--platform linux/amd64` —— **不要删**,且不要在 Apple Silicon 上尝试 `--platform linux/arm64`(manifest 不存在,pull 会立刻失败)。Intel macOS 或 Linux x86 主机加该 flag 在 DVLC 当前 amd64-only base 下行为等价(本就是 amd64);**保留 flag 的代价**:若未来上游 DVLC base 增 ARM64 multi-arch 支持,固定 flag 会强制走 amd64 仿真而 mask 掉 native ARM64 路径。该回归由 §8 checklist 的 "§0 ARM64 verification(每次 base image bump 重新核验)" 项控制 —— 重新跑 `docker buildx imagetools inspect`;若发现 ARM64 manifest 已加入,删本节所有 `--platform linux/amd64` flag 让 Docker 自动选 native。性能影响详 §0 "本项目对此的处理"。
 
@@ -337,7 +363,7 @@ docker run -it --rm --platform linux/amd64 \
 
 **为什么 `data/` 只读**:防止容器内意外覆盖原始采集。**为什么 `runs/` 可写**:OSS 工具(Kalibr / DVLC)需要写日志、residual、临时 `.bag`。canonical published matrix 由 `scripts/publish_matrix.py`(R0.8,bench-only)从 `runs/<sub_problem>/<run_id>/` 中提取后写入,不由容器直接生成。
 
-**Apple Silicon 注意**:macOS volume mount 通过 Docker Desktop 的 osxfs / VirtioFS 转发,大文件 I/O 比 Linux 原生慢一截。点云 preprocess 可能比 Linux bare-metal 慢 1.5-2×;批跑流程仍然可接受。
+**Apple Silicon 注意**:macOS volume mount 经容器运行时的文件转发层(Docker Desktop = osxfs / VirtioFS;OrbStack = VirtioFS),大文件 I/O 比 Linux 原生慢一截。点云 preprocess 在 macOS 上预期慢于 Linux bare-metal(planning estimate ~1.5-2×,未实测;首次跑后回填);OrbStack 的 VirtioFS 一般快于 Docker Desktop osxfs。批跑流程仍然可接受。
 
 ---
 
@@ -415,17 +441,19 @@ docker run -it --rm --platform linux/amd64 \
 
 ## §7 故障排查
 
+**运行时设置说明**:下表凡提到 "Docker Desktop → Settings → ..." 的行,OrbStack 有对应能力但 UI 路径不同 —— OrbStack 设置项较少,多数 resource 限制由 OrbStack 自动管理(动态内存、磁盘),通常无需手动调;若确需调整,在 OrbStack 设置内按关键词查找。Rosetta-toggle 行是 Docker-Desktop-only(OrbStack Rosetta 默认开启,详 §0)。
+
 | 症状 | 排查点 |
 |---|---|
-| `docker build` 在 `apt-get install` 阶段挂死 | 网络;在中国大陆需配 Docker registry mirror(`~/.docker/daemon.json` 加 `"registry-mirrors": [...]`)。重启 Docker Desktop 生效。 |
+| `docker build` 在 `apt-get install` 阶段挂死 | 网络;在中国大陆需配 registry mirror(Docker Desktop:`~/.docker/daemon.json` 加 `"registry-mirrors": [...]` 后重启;OrbStack:在 OrbStack 设置的 Docker engine config 里加同样的 `registry-mirrors` 键)。 |
 | `docker run kalibr:latest ...` 容器立刻退出、命令不执行 | Kalibr Dockerfile 是 shell-form ENTRYPOINT,会吞掉 `<args>`。**必加** `--entrypoint /bin/bash`(详 §3 顶部 entrypoint 警告)。 |
 | Kalibr `rosrun` 报 `command not found`(已经加了 `--entrypoint`) | source 顺序错;**必须** `source /opt/ros/noetic/setup.bash` **再** `source /catkin_ws/devel/setup.bash`,顺序不能颠倒。 |
 | DVLC `ros2 run` 找不到 package | 容器内未 `source /root/ros2_ws/install/setup.bash`;或镜像构建中 colcon build 失败(回看 `docker build` 末尾输出)。 |
 | GUI 启不来,X11 报 `cannot open display` | (1) XQuartz 未运行;(2) 未跑 `xhost +localhost`;(3) `DISPLAY=host.docker.internal:0` 没传入 `-e`。三项缺一不可。 |
-| volume mount 内容 "看不见" | macOS Docker Desktop → Settings → Resources → File Sharing 需包含 `/Users/aaron/Documents`(默认是包含的,但若改过路径需手动加)。 |
-| DVLC `preprocess` OOM | Docker Desktop → Settings → Resources → Memory 调到 ≥ 12 GB(默认 8 GB 对大场景点云不够)。 |
+| volume mount 内容 "看不见" | **Docker Desktop**:Settings → Resources → File Sharing 需包含 `/Users/aaron/Documents`(默认包含,改过路径需手动加)。**OrbStack**:默认共享整个 macOS 文件系统,通常不会触发本问题;若仍看不见,核验 `docker run -v` 路径拼写与宿主绝对路径一致。 |
+| DVLC `preprocess` OOM | **Docker Desktop**:Settings → Resources → Memory 调到 ≥ 12 GB(默认 8 GB 对大场景点云不够)。**OrbStack**:内存按需动态分配(不是固定 VM 上限),比 Docker Desktop 少踩"固定 VM cap"这一类 OOM;但动态分配**不消除**宿主物理内存压力 / 容器内存上限 / linker 峰值 / 进程级 OOM 风险。若仍 OOM:查宿主 RAM 压力(关闭其他大内存 app)、OrbStack 设置里的内存上限、以及 GTSAM/PCL linker 阶段峰值内存。 |
 | 构建产生大量 `<none>` dangling 镜像 | 定期 `docker image prune -f` 清理;**不要** `docker system prune -af`(会连有 tag 的镜像一起删)。 |
-| Apple Silicon 上 DVLC `docker build` 超过 90 分钟仍未完成 / GTSAM 编译卡死 | Rosetta/QEMU 仿真层下 C++ 模板重的代码(GTSAM、Ceres)可能卡死。先确认 Docker Desktop 的 "Use Rosetta for x86_64/amd64 emulation on Apple Silicon" 设置已开启(Rosetta 比纯 QEMU 快 2-3×);该设置在 Docker Desktop UI 中的位置随版本变化(常见于 Settings → General,部分版本在 Features in development),按当前版本在 Settings 内搜索 "Rosetta" 字样定位。若未勾选,勾选并重启 Docker Desktop 重试。若仍卡死,把 Docker Desktop 内存上调至 ≥ 16 GB(GTSAM linker 阶段 RAM 峰值高)。最终兜底:转去 amd64 Linux bench 构建。 |
+| Apple Silicon 上 DVLC `docker build` 超过 90 分钟仍未完成 / GTSAM 编译卡死 | Rosetta/QEMU 仿真层下 C++ 模板重的代码(GTSAM、Ceres)可能卡死。**OrbStack 用户**:Rosetta 默认开启,本行 Rosetta-toggle 步骤跳过,直接看内存与兜底。**Docker Desktop 用户**:先确认 "Use Rosetta for x86_64/amd64 emulation on Apple Silicon" 设置已开启(Rosetta 比纯 QEMU 快 2-3×);该设置在 UI 中位置随版本变化(常见于 Settings → General,部分版本在 Features in development),搜索 "Rosetta" 定位;未勾选则勾选并重启重试。两种运行时通用兜底:把容器运行时可用内存上调至 ≥ 16 GB(GTSAM linker 阶段 RAM 峰值高;OrbStack 自动管理内存,一般无需手动调,但若宿主物理内存紧张需留足空间)。最终兜底:转去 amd64 Linux bench 构建。 |
 | `docker pull koide3/gtsam_docker:humble` 报 `no matching manifest for linux/arm64` | 不要尝试 `--platform linux/arm64` —— 该 manifest 不存在,详 §0 ARM64 核验。改用 `--platform linux/amd64`(本 runbook 所有 DVLC 命令默认已加)。Apple Silicon 走 amd64 仿真(Rosetta if Docker Desktop 设置已启用,否则 QEMU fallback;详 §0 + 上一行 troubleshooting row)。 |
 | DVLC 仿真路径下 `calibrate` BA 跑得比 native 慢(planning estimate:1.5-2×;实测以首次 BA 为准) | Rosetta/QEMU 开销;**预期行为,不是 bug**。详 §0 "本项目对此的处理"。若实测显著超出 planning estimate(例如 > 3× 稳态),见 §0 "未来切换路径" build-time / runtime mitigation 分类。`docker_image_log.csv` 的 `image_platform` ≠ `host_platform` 表示该镜像在该宿主上**会**走 amd64 仿真路径(详 §6 字段语义);具体一次 `docker run` 是否经过仿真需在 BA 包装脚本侧独立 log(R0.8 publisher MVP / 标定 wrapper 落地后实现)。 |
 | Kalibr / DVLC GUI 操作"卡顿"明显 | XQuartz over Docker 本来不流畅;Apple Silicon Rosetta 仿真路径再叠加一层。XQuartz Preferences → Rendering 可尝试切换 OpenGL renderer;但 `initial_guess_manual` 4-6 点 click 体验本来就足够,卡顿不阻塞功能。 |
@@ -436,8 +464,10 @@ docker run -it --rm --platform linux/amd64 \
 
 每项三态:`[ ]` 未做 · `[~]` 构建成功但 smoke test 未通过(部分完成)· `[x]` 构建 + smoke test 都通过。
 
+- [ ] §0 容器运行时安装就绪(OrbStack 本项目选定;Docker Desktop 备选)—— `docker version` 同时返回 `Client` + `Server`
+- [ ] §0 OrbStack commercial license 已由项目负责人确认 / 激活(若用 OrbStack 且属商业用途;详 §0 "License 注意")—— 用 Docker Desktop 则本项不适用,标 `[x]` 跳过
 - [ ] §0 ARM64 manifest 核验记录在案(Apple Silicon 必做;`koide3/gtsam_docker:humble` 实测仅 `linux/amd64`,2026-05-15 已记入本 runbook;每次 base image bump 重新核验一次)
-- [ ] §1 Docker daemon 就绪(`docker info` 通过)
+- [ ] §1 容器运行时 daemon 就绪(`docker info` 通过)
 - [ ] §2 (可选)XQuartz 安装并 `xhost +localhost` 验证可见(`xhost | grep LOCAL:on`)
 - [ ] §3.1 Kalibr 镜像构建成功(tag = `kalibr:ros1-noetic-YYYY-MM-DD`)
 - [ ] §3.2 Kalibr smoke test 通过(两条命令都返回预期)
@@ -446,4 +476,4 @@ docker run -it --rm --platform linux/amd64 \
 - [ ] §6 `docs/ops/docker_image_log.csv` 存在,header 行齐全(含 `image_platform` + `host_platform`,二者都是 manifest 风格字符串如 `linux/amd64` / `linux/arm64`),每个 image 至少一行(image_id + upstream_commit + base_image + 平台字段 均填);header schema 一旦存在,不可静默改 schema(重跑会 fail-closed,见 §6)
 - [ ] §6 `THIRD_PARTY_LICENSES.md`(R0 待落)中 Kalibr / DVLC 条目 commit hash 与 csv 一致;若 `THIRD_PARTY_LICENSES.md` 尚不存在,本条仍处 `[ ]` —— 不阻断 §1-§6 标记 `[x]`
 
-全部 9 项 `[x]` 后,本 runbook 视为 **bench Docker plumbing closure**,可在 [`dependencies.md`](dependencies.md) §7 Gate A 对应行打勾(Kalibr bench Docker 构建通过)+ Gate A' 对应行打勾(DVLC bench 构建通过 —— Apple Silicon 仿真路径同样计 closure,见 §0 R0.3 子项)。`[~]` 状态可记入 phase report 但不计 Gate closure。
+全部 11 项 `[x]` 后,本 runbook 视为 **bench 容器 plumbing closure**,可在 [`dependencies.md`](dependencies.md) §7 Gate A 对应行打勾(Kalibr bench 容器构建通过)+ Gate A' 对应行打勾(DVLC bench 构建通过 —— Apple Silicon 仿真路径同样计 closure)。Gate 归属:Kalibr bench 容器 = Gate A(Phase 1a Cam-W↔Cam-T extrinsic);DVLC bench 容器 = Gate A'(Phase 1b cross-check + Phase 3,不阻断 Phase 1a)。`[~]` 状态可记入 phase report 但不计 Gate closure。

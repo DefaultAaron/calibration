@@ -66,7 +66,8 @@ Clone 到顶层(`<calibration-repo>/<dir>/`),gitignored。每个 clone 必须 pi
 - [ ] **OCaMo** —— MIT(clone 时核验)。Advisory-only 在线 drift monitor;仅 Tier 1-2 routing(workflow §8)。Bench 主用;on-vehicle ⚠ 验证 Orin 构建。⚠ **Verify URL** —— clone 前确认上游仓。
 
   ```bash
-  # Upstream URL 待定 —— 与 R0.3 ROS distro 决策同步 closure。
+  # Upstream URL 待定 —— clone 前 verify 上游仓(独立 TODO,与 R0.3 已解耦:
+  # R0.3 distro 已锁 Humble,OCaMo 以 Humble 为目标 distro)。
   ```
 
 ### §2.2 辅助 / fallback 路径
@@ -125,13 +126,14 @@ Clone 到顶层(`<calibration-repo>/<dir>/`),gitignored。每个 clone 必须 pi
 
 ## §3 ROS / 系统级工具链
 
-- [~] **ROS 2 发行版** —— **R0.3 部分 closure(2026-05-15)**:bench DVLC 走 Humble(`koide3/gtsam_docker:humble`,`linux/amd64` 仿真;详 `docker_setup.md` §0)已锁定。**剩余**:Humble vs Jazzy 最终 distro 决策(影响 Kalibr Docker、apriltag_ros、Autoware 标定工具的统一 distro 选择)+ on-vehicle (Orin) 部署矩阵(DVLC 不上车;small_gicp / Open3D 待 R0.8 后随 Orin 一并决定)。
+- [x] **ROS 2 发行版 = Humble(Ubuntu 22.04)** —— **R0.3 closed(2026-05-15,用户锁定 distro)**。项目全局 distro。落地:bench DVLC 容器 = `koide3/gtsam_docker:humble`(`linux/amd64` 仿真,详 `docker_setup.md` §0);bench Kalibr 容器 = ROS 1 Noetic(Kalibr 未迁 ROS 2,与本决策解耦);Orin 车端 native = ROS 2 Humble(需 JetPack 6 / L4T r36 提供 Ubuntu 22.04 —— A.5.1 待确认项)。apriltag_ros、Autoware 标定工具均以 Humble 为目标 distro。容器运行时 = OrbStack(详 `docker_setup.md` §0)。**非 R0.3 的后续工作**:Orin Phase 2/3 部署矩阵 detail = deferred(Phase 1 closure 后写 `orin_deployment.md`);DVLC bench Docker OrbStack 仿真首次实测 perf = Gate A'(下方 §7 Gate A' "DVLC bench 构建通过" 项),不阻断 Phase 1a。
 
   ```bash
-  # R0.3 选定发行版后,按 ROS 官方文档安装。
+  # R0.3 closed —— distro = ROS 2 Humble。bench 在 Docker 容器内提供
+  # (Kalibr / DVLC 镜像);Orin 车端按 ROS 官方文档 native 安装 Humble。
   ```
 
-- [ ] **Autoware `extrinsic_calibration_manager`** —— 随 Autoware 安装一起拉取,非独立仓。R0.3 closure 后作多 LiDAR 注册脚手架。
+- [ ] **Autoware `extrinsic_calibration_manager`** —— 随 Autoware 安装一起拉取,非独立仓。以 Humble 为目标 distro(R0.3 closed);多 LiDAR 注册脚手架是 1b.X 用途,on-vehicle 使用属 Phase 2/3 部署工作。
 
 - [ ] **GTSAM** —— DVLC 构建依赖。apt(ROS 2 发行版 PPA)或源码装。
 - [ ] **Ceres Solver** —— DVLC 构建依赖。apt 或源码。
@@ -192,7 +194,7 @@ Clone 到顶层(`<calibration-repo>/<dir>/`),gitignored。每个 clone 必须 pi
 - [ ] §2.1 Kalibr clone + bench Docker 构建通过
 - [ ] §4 森云内参读取流程跑通(closes R0.2)
 - [ ] §4 RoboSense rslidar_sdk clone(供采集流水线)
-- [ ] §3 ROS 2 发行版选定(R0.3)+ bench 安装完成
+- [~] §3 ROS 2 发行版选定(R0.3 closed = Humble)—— Gate A 范围内,bench ROS 随 **§2.1 Kalibr 镜像**构建一并就绪(Gate A 只需 Kalibr 容器;**DVLC 镜像不在本 Gate A 项**,属下方 Gate A' "DVLC bench 构建通过")。故本项 `[~]`:distro 决定已 closed,Kalibr 镜像构建未跑
 
 **Gate A'(2 项,阻断 Phase 1b cross-cal)**:
 
