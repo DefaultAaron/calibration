@@ -20,15 +20,30 @@ References: [`dependencies.md`](dependencies.md) §2.1(主栈 license + deployme
 | 我们的镜像 | 上游 base | 类型 | ARM64 兼容性 |
 |---|---|---|---|
 | `kalibr:*` | `osrf/ros:noetic-desktop-full` | Docker Hub 官方 multi-arch(amd64 + arm64) | ✓ 原生 |
-| `dvlc:humble-*` | `koide3/gtsam_docker:humble`(上游作者维护)| 第三方;非 Docker 官方 | **需核验** —— 见下 |
+| `dvlc:humble-*` | `koide3/gtsam_docker:humble`(上游作者维护)| 第三方;非 Docker 官方 | ❌ **仅 `linux/amd64`** —— 2026-05-15 实测核验(见下);Apple Silicon **必须**走 Rosetta/QEMU 模拟,本 runbook 所有 DVLC `docker build` / `docker run` 都已加 `--platform linux/amd64` 显式声明 |
 
-在 Apple Silicon 上首次构建前,核验 `koide3/gtsam_docker:humble` 是否包含 ARM64 manifest:
+**ARM64 manifest 核验结果(2026-05-15,Apple Silicon bench)**:
 
 ```bash
-docker buildx imagetools inspect koide3/gtsam_docker:humble | grep -i 'platform'
+$ docker buildx imagetools inspect koide3/gtsam_docker:humble | grep -i 'platform'
+  Platform:    linux/amd64
+  Platform:    unknown/unknown    # attestation/SBOM blob — 不是可执行 arch
 ```
 
-若只有 `linux/amd64`,Docker Desktop 会自动跑 QEMU 模拟 —— 构建时间会从 25-40 min 涨到 60-90 min,且 GTSAM 编译可能 OOM。此时改在 amd64 主机上构建并 push 到内部 registry,或单独 fork `gtsam_docker` 加 ARM64 支持。
+只有 `linux/amd64` —— `unknown/unknown` 是 OCI attestation(SBOM 签名)blob,不可作为运行平台。**结论**:`koide3/gtsam_docker:humble` 在 Apple Silicon 上不能原生运行;Docker Desktop 会通过 amd64 仿真层执行 —— **若 Docker Desktop "Use Rosetta for x86_64/amd64 emulation on Apple Silicon" 设置打开**(Docker Desktop ≥ 4.16 提供该选项,但需要用户主动启用),仿真层走 Rosetta(M-series 上较快);未启用时,fallback 到纯 QEMU(完整但慢)。该设置在 Docker Desktop UI 中的位置随版本变化(常见于 Settings → General 或 Features in development),按当前版本搜索 "Rosetta" 字样定位。
+
+**本项目对此的处理(2026-05-15 锁定;首次跑前 perf 数据待 §4.2/§4.3 实测填回)**:
+
+- **采用方案**: DVLC 走 **amd64 仿真路径**,每个 `docker build` / `docker run` 必须显式加 `--platform linux/amd64` 标志(下文 §4 + §6 + §7 已全部体现)。仿真层在 Apple Silicon 上的速度取决于 Rosetta toggle 是否启用 + 工作负载特性(GTSAM/Ceres 模板重 + Eigen SIMD 重,Rosetta 表现通常优于 QEMU,但实测仍可能慢于 native amd64;**首次 §4.2 smoke test + §4.3 BA 必须把 wall-clock 写入 cycle archive 作为后续 perf baseline**)。
+- **预期开销**(planning estimate,**未实测**;待首次 BA log 回填):冷启动 2-5×;稳态 BA 1.5-2×。这些数字来自 Rosetta/QEMU 仿真 amd64 上 C++ 数值栈的一般经验,**不是**本项目实测;真正落地的 perf 数据由 §4.3 第一次 BA 写入 `runs/_review/codex-cycle-2026-05-15-arm64-amd64-emulation/perf_baseline.md`(或后续 perf log)后才算 closure。
+- **可接受的理由**:DVLC 在本项目中 **仅是 target-less cross-check + Phase 3 maintenance recheck**(workflow_v1.md §3.1 + §A.4),不在热路径,**不是** `cam_to_lidar` 发布路径,运行频次低(每个 baseline 月度一次 + 重大事件后)。即便实测仿真开销落到上述预期上限(2× 稳态),绝对耗时(~每月 ×2 baseline ×<1h)仍可接受。**若**首次 §4.3 BA 实测显示显著超出预期,触发"未来切换路径"决策。
+- **GTSAM/Ceres/PCL 在仿真层下的正确性**:从架构上**预期可行**(Rosetta 文档化 amd64 数值栈兼容性;QEMU 在 GTSAM CI 也有先例),但**本项目尚未实测**;必须由 §4.2 smoke test(`ros2 pkg executables` + `ldconfig` 链接验证)+ §4.3 第一次 `calibrate` 跑通 confirm。在 confirm 前,这是 expected path,不是 verified path。
+- **未来切换路径**(分为 build-time mitigation 与 runtime mitigation,两类问题不互相解决):
+  - **Build-time only**(只解决构建慢)—— (i) 在 amd64 Linux bench 构建并 push 到内部 registry,本机 pull native amd64 镜像;后续 `docker run` 在 Apple Silicon 上仍走 Rosetta/QEMU 仿真,不解决 runtime BA 慢的问题。
+  - **Runtime mitigation**(才能解决 BA 慢)—— (ii) 把 DVLC 整套 deferred 到一台 amd64 Linux / Intel macOS bench 上跑(需重新 wire 数据流;`runs/dvlc/` 路径要镜像同步;XQuartz 与 GUI 操作迁移到该 bench);(iii) fork `gtsam_docker` 加 ARM64 multi-arch 支持 —— 这在 CLAUDE.md vendoring 边界中属"build glue + dependency pin 类的可接受修改"(只涉及 Dockerfile + base FROM,不替换核心算法 / 不改默认超参 / 不删 upstream license),但**实务成本不低**:需 license 检查、上游 GTSAM/Ceres 在 ARM64 下的二次测试、长期维护负担,需要 vetter 重新评估再启动。
+- **不要做**的事:不要试图通过 `--platform linux/arm64` 拉镜像 —— 该 manifest 不存在,会直接 pull fail;也不要在 Dockerfile 里改 `FROM` 指向其他 base —— 那会绕开 koide3 的 GTSAM 预编译,把构建成本拖到 1+ 小时,且偏离 vendoring 边界。
+
+R0.3(ROS distro + bench vs on-vehicle deployment split)的 bench-DVLC 子项以此 closure(详 [`../planning/task_breakdown.md`](../planning/task_breakdown.md) §2 R0.3 状态行)。
 
 ```bash
 # 工作目录假设(下文所有命令默认在此运行)
@@ -175,7 +190,9 @@ docker run -it --rm \
 
 ## §4 镜像 2:DVLC(Cam ↔ LiDAR target-less + Phase 3 recheck)
 
-**Base**: `koide3/gtsam_docker:humble`(上游作者 koide3 维护的中间层,内含 ROS 2 Humble + GTSAM 预构建),最终是 Ubuntu 22.04 + ROS 2 Humble。本项目 R0.3 待 closure;若 R0.3 选 Jazzy,改用 `docker/jazzy/Dockerfile` —— 注意**不是完全无脑替换**:Jazzy Dockerfile 多一段 `libpcl-dev` apt 安装,ROS setup 路径也略不同。流程**模板相同,smoke test 必须独立重跑并独立 log**。
+**Base**: `koide3/gtsam_docker:humble`(上游作者 koide3 维护的中间层,内含 ROS 2 Humble + GTSAM 预构建),最终是 Ubuntu 22.04 + ROS 2 Humble。**R0.3 部分 closure(2026-05-15)**:bench DVLC = Humble image + Apple Silicon `linux/amd64` 仿真锁定(详 §0 + `../planning/task_breakdown.md` §2 R0.3 状态行);Humble vs Jazzy 最终 distro 决策 + Orin on-vehicle 部署矩阵仍待 closure。若后续 R0.3 选 Jazzy,改用 `docker/jazzy/Dockerfile` —— 注意**不是完全无脑替换**:Jazzy Dockerfile 多一段 `libpcl-dev` apt 安装,ROS setup 路径也略不同。流程**模板相同,smoke test 必须独立重跑并独立 log**。
+
+**Apple Silicon emulation 警告(影响本节所有 `docker build` / `docker run` 命令)**:`koide3/gtsam_docker:humble` 没有 ARM64 manifest(详 §0 核验结果),在 Apple Silicon 上必须通过 Rosetta/QEMU 跑 amd64 仿真。本节所有命令已加 `--platform linux/amd64` —— **不要删**,且不要在 Apple Silicon 上尝试 `--platform linux/arm64`(manifest 不存在,pull 会立刻失败)。Intel macOS 或 Linux x86 主机加该 flag 在 DVLC 当前 amd64-only base 下行为等价(本就是 amd64);**保留 flag 的代价**:若未来上游 DVLC base 增 ARM64 multi-arch 支持,固定 flag 会强制走 amd64 仿真而 mask 掉 native ARM64 路径。该回归由 §8 checklist 的 "§0 ARM64 verification(每次 base image bump 重新核验)" 项控制 —— 重新跑 `docker buildx imagetools inspect`;若发现 ARM64 manifest 已加入,删本节所有 `--platform linux/amd64` flag 让 Docker 自动选 native。性能影响详 §0 "本项目对此的处理"。
 
 **SuperGlue 硬门禁(workflow §8)**:
 - ❌ **不要**用 `docker/humble/Dockerfile_with_superglue` 构建。
@@ -187,6 +204,7 @@ docker run -it --rm \
 
 ```bash
 docker build \
+  --platform linux/amd64 \
   -t dvlc:humble-2026-05-15 \
   -f direct_visual_lidar_calibration/docker/humble/Dockerfile \
   direct_visual_lidar_calibration/
@@ -194,7 +212,7 @@ docker build \
 docker tag dvlc:humble-2026-05-15 dvlc:latest
 ```
 
-预计耗时:**25-40 分钟**(GTSAM + PCL 源码编译占大头)。
+预计耗时(**planning estimate,首次构建后由实测回填**):Linux x86 / Intel macOS native **25-40 分钟**(有 GTSAM/PCL 源码编译先例可参考);Apple Silicon Rosetta/QEMU 仿真 **预期 45-75 分钟**(planning estimate,来自仿真层 amd64 C++ 数值栈一般经验,未实测;首次构建后把实际 wall-clock 写入 cycle archive perf_baseline 以确认或修正)。若构建超过 90 分钟还没完成,见 §7 故障排查的 QEMU/Rosetta 行。
 
 镜像内已经包含的系统级 C++ 栈:
 - ROS 2 Humble + colcon
@@ -210,11 +228,11 @@ DVLC 镜像继承上游 `koide3/gtsam_docker:humble` 的 entrypoint(`/ros_entryp
 
 ```bash
 # 列出 DVLC 提供的 ros2 可执行
-docker run --rm dvlc:latest \
+docker run --rm --platform linux/amd64 dvlc:latest \
   bash -lc "ros2 pkg executables direct_visual_lidar_calibration"
 
 # 验证 GTSAM / Ceres / PCL 三方库已链入
-docker run --rm dvlc:latest \
+docker run --rm --platform linux/amd64 dvlc:latest \
   bash -lc "ldconfig -p | grep -E 'libgtsam|libceres|libpcl_common' | head -10"
 ```
 
@@ -239,7 +257,7 @@ DVLC 标准 4-stage 流程:`preprocess` → `initial_guess_manual` → `calibrat
 
 ```bash
 # 路径占位待 capture SOP 填实
-docker run -it --rm \
+docker run -it --rm --platform linux/amd64 \
   -v "$(pwd)/data:/data:ro" \
   -v "$(pwd)/runs:/runs" \
   dvlc:latest \
@@ -261,7 +279,7 @@ docker run -it --rm \
 **Stage 2 — initial_guess_manual**(GUI;XQuartz 需就绪):
 
 ```bash
-docker run -it --rm \
+docker run -it --rm --platform linux/amd64 \
   -v "$(pwd)/runs:/runs" \
   -e DISPLAY=host.docker.internal:0 \
   dvlc:latest \
@@ -276,7 +294,7 @@ GUI 中手动点 4-6 对图像↔点云对应点,生成 initial extrinsic guess�
 **Stage 3 — calibrate**(NID 优化):
 
 ```bash
-docker run -it --rm \
+docker run -it --rm --platform linux/amd64 \
   -v "$(pwd)/runs:/runs" \
   dvlc:latest \
   bash -lc "
@@ -288,7 +306,7 @@ docker run -it --rm \
 **Stage 4 — viewer**(残差可视化,GUI):
 
 ```bash
-docker run -it --rm \
+docker run -it --rm --platform linux/amd64 \
   -v "$(pwd)/runs:/runs" \
   -e DISPLAY=host.docker.internal:0 \
   dvlc:latest \
@@ -332,23 +350,53 @@ docker run -it --rm \
 
    ```bash
    LOG=docs/ops/docker_image_log.csv
+   EXPECTED_HEADER='image_tag,upstream_repo,upstream_commit,base_image,local_image_id,image_platform,host_platform,built_at_utc,built_by'
 
-   # 幂等 header(文件不存在时才创建,避免重跑覆盖既有行)
-   [ -f "$LOG" ] || echo "image_tag,upstream_repo,upstream_commit,base_image,local_image_id,built_at_utc,built_by" > "$LOG"
+   # 幂等 header + schema-safety:文件不存在则创建;若存在但 header 与当前预期不符,
+   # 立即 fail closed(防止旧 schema 行 + 新 schema 行混在同一文件)。
+   if [ ! -f "$LOG" ]; then
+     echo "$EXPECTED_HEADER" > "$LOG"
+   else
+     ACTUAL_HEADER=$(head -1 "$LOG")
+     if [ "$ACTUAL_HEADER" != "$EXPECTED_HEADER" ]; then
+       echo "ERROR: $LOG header mismatch." >&2
+       echo "  expected: $EXPECTED_HEADER" >&2
+       echo "  actual:   $ACTUAL_HEADER" >&2
+       echo "  manually migrate or archive the old file before re-running." >&2
+       exit 1
+     fi
+   fi
+
+   # Host platform normalization —— uname -m 与 image manifest 的 platform 字符串
+   # 不直接可比(host x86_64 vs image linux/amd64 是同一 arch,字符串不同)。
+   # 这里把 host arch 归一化到 Docker 的 manifest 风格,避免假阳性仿真告警。
+   case "$(uname -m)" in
+     x86_64|amd64)   HOST_PLATFORM=linux/amd64 ;;
+     arm64|aarch64) HOST_PLATFORM=linux/arm64 ;;
+     *)             HOST_PLATFORM=linux/$(uname -m) ;;
+   esac
 
    # 每次构建后追加(Kalibr)
    KALIBR_SHA=$(git -C kalibr rev-parse HEAD)
    KALIBR_TAG=kalibr:ros1-noetic-$(date -u +%Y-%m-%d)
    KALIBR_IMG_ID=$(docker image inspect --format '{{.Id}}' "$KALIBR_TAG")
+   KALIBR_PLATFORM=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$KALIBR_TAG")
    BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-   echo "${KALIBR_TAG},ethz-asl/kalibr,${KALIBR_SHA},osrf/ros:noetic-desktop-full,${KALIBR_IMG_ID},${BUILT_AT},$(whoami)" >> "$LOG"
+   echo "${KALIBR_TAG},ethz-asl/kalibr,${KALIBR_SHA},osrf/ros:noetic-desktop-full,${KALIBR_IMG_ID},${KALIBR_PLATFORM},${HOST_PLATFORM},${BUILT_AT},$(whoami)" >> "$LOG"
 
    # DVLC
    DVLC_SHA=$(git -C direct_visual_lidar_calibration rev-parse HEAD)
    DVLC_TAG=dvlc:humble-$(date -u +%Y-%m-%d)
    DVLC_IMG_ID=$(docker image inspect --format '{{.Id}}' "$DVLC_TAG")
-   echo "${DVLC_TAG},koide3/direct_visual_lidar_calibration,${DVLC_SHA},koide3/gtsam_docker:humble,${DVLC_IMG_ID},${BUILT_AT},$(whoami)" >> "$LOG"
+   DVLC_PLATFORM=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$DVLC_TAG")
+   echo "${DVLC_TAG},koide3/direct_visual_lidar_calibration,${DVLC_SHA},koide3/gtsam_docker:humble,${DVLC_IMG_ID},${DVLC_PLATFORM},${HOST_PLATFORM},${BUILT_AT},$(whoami)" >> "$LOG"
    ```
+
+   **`image_platform` + `host_platform` 字段的语义(谨慎区分)**:
+   - `image_platform`(原 `built_platform`)来自 `docker image inspect --format '{{.Os}}/{{.Architecture}}'`,反映**镜像 manifest 自报的目标平台**。对 DVLC 在 Apple Silicon 上,因为 `--platform linux/amd64` 强制,这一定是 `linux/amd64`。
+   - `host_platform`(原 `host_arch`,归一化后)来自 `uname -m` 经 case 映射(`x86_64` → `linux/amd64`;`arm64`/`aarch64` → `linux/arm64`),反映**宿主真实平台 manifest 风格字符串**。
+   - **两者不一致(`image_platform ≠ host_platform`)**意味着"镜像与宿主平台不一致,**该镜像在该宿主上运行时会经过 Rosetta/QEMU 仿真**";它并不证明本次 `docker build` 本身经过了仿真(build 阶段也可能是从 amd64 registry pull base 再 amd64 layer 编译,本身就是 amd64-native 行为,只是 base image 也是 amd64),也不证明任一未来 `docker run` 一定经过仿真(只是默认会)。如果需要 *run-level* 证据(本次 BA 确实跑在仿真上),应在 BA 包装脚本里独立 log(R0.8 publisher MVP / 标定 wrapper 落地后实现)。
+   - **不一致是 Apple Silicon DVLC 路径下的正常预期**(Apple Silicon `linux/arm64` host + DVLC image `linux/amd64`),不视为告警;**一致**(例如 Linux x86 / Intel macOS 上 both = `linux/amd64`)代表 native 路径,无仿真开销。Audit log 的用途是事后追溯环境上下文,**不**作为"emulation triggered = yes/no"的二态标签。
 
 3. **同步更新 `THIRD_PARTY_LICENSES.md`**(待创建)中 Kalibr / DVLC 条目的 commit hash 字段。`THIRD_PARTY_LICENSES.md` 每条目最小 schema(在该文件创建时一并采用):
 
@@ -377,6 +425,10 @@ docker run -it --rm \
 | volume mount 内容 "看不见" | macOS Docker Desktop → Settings → Resources → File Sharing 需包含 `/Users/aaron/Documents`(默认是包含的,但若改过路径需手动加)。 |
 | DVLC `preprocess` OOM | Docker Desktop → Settings → Resources → Memory 调到 ≥ 12 GB(默认 8 GB 对大场景点云不够)。 |
 | 构建产生大量 `<none>` dangling 镜像 | 定期 `docker image prune -f` 清理;**不要** `docker system prune -af`(会连有 tag 的镜像一起删)。 |
+| Apple Silicon 上 DVLC `docker build` 超过 90 分钟仍未完成 / GTSAM 编译卡死 | Rosetta/QEMU 仿真层下 C++ 模板重的代码(GTSAM、Ceres)可能卡死。先确认 Docker Desktop 的 "Use Rosetta for x86_64/amd64 emulation on Apple Silicon" 设置已开启(Rosetta 比纯 QEMU 快 2-3×);该设置在 Docker Desktop UI 中的位置随版本变化(常见于 Settings → General,部分版本在 Features in development),按当前版本在 Settings 内搜索 "Rosetta" 字样定位。若未勾选,勾选并重启 Docker Desktop 重试。若仍卡死,把 Docker Desktop 内存上调至 ≥ 16 GB(GTSAM linker 阶段 RAM 峰值高)。最终兜底:转去 amd64 Linux bench 构建。 |
+| `docker pull koide3/gtsam_docker:humble` 报 `no matching manifest for linux/arm64` | 不要尝试 `--platform linux/arm64` —— 该 manifest 不存在,详 §0 ARM64 核验。改用 `--platform linux/amd64`(本 runbook 所有 DVLC 命令默认已加)。Apple Silicon 走 amd64 仿真(Rosetta if Docker Desktop 设置已启用,否则 QEMU fallback;详 §0 + 上一行 troubleshooting row)。 |
+| DVLC 仿真路径下 `calibrate` BA 跑得比 native 慢(planning estimate:1.5-2×;实测以首次 BA 为准) | Rosetta/QEMU 开销;**预期行为,不是 bug**。详 §0 "本项目对此的处理"。若实测显著超出 planning estimate(例如 > 3× 稳态),见 §0 "未来切换路径" build-time / runtime mitigation 分类。`docker_image_log.csv` 的 `image_platform` ≠ `host_platform` 表示该镜像在该宿主上**会**走 amd64 仿真路径(详 §6 字段语义);具体一次 `docker run` 是否经过仿真需在 BA 包装脚本侧独立 log(R0.8 publisher MVP / 标定 wrapper 落地后实现)。 |
+| Kalibr / DVLC GUI 操作"卡顿"明显 | XQuartz over Docker 本来不流畅;Apple Silicon Rosetta 仿真路径再叠加一层。XQuartz Preferences → Rendering 可尝试切换 OpenGL renderer;但 `initial_guess_manual` 4-6 点 click 体验本来就足够,卡顿不阻塞功能。 |
 
 ---
 
@@ -384,13 +436,14 @@ docker run -it --rm \
 
 每项三态:`[ ]` 未做 · `[~]` 构建成功但 smoke test 未通过(部分完成)· `[x]` 构建 + smoke test 都通过。
 
+- [ ] §0 ARM64 manifest 核验记录在案(Apple Silicon 必做;`koide3/gtsam_docker:humble` 实测仅 `linux/amd64`,2026-05-15 已记入本 runbook;每次 base image bump 重新核验一次)
 - [ ] §1 Docker daemon 就绪(`docker info` 通过)
 - [ ] §2 (可选)XQuartz 安装并 `xhost +localhost` 验证可见(`xhost | grep LOCAL:on`)
 - [ ] §3.1 Kalibr 镜像构建成功(tag = `kalibr:ros1-noetic-YYYY-MM-DD`)
 - [ ] §3.2 Kalibr smoke test 通过(两条命令都返回预期)
-- [ ] §4.1 DVLC 镜像构建成功(tag = `dvlc:humble-YYYY-MM-DD`,**不是** with_superglue 变体)
-- [ ] §4.2 DVLC smoke test 通过(`ros2 pkg executables` + `ldconfig` 都返回预期)
-- [ ] §6 `docs/ops/docker_image_log.csv` 存在,header 行齐全,每个 image 至少一行(image_id + upstream_commit + base_image 均填)
+- [ ] §4.1 DVLC 镜像构建成功(tag = `dvlc:humble-YYYY-MM-DD`,**不是** with_superglue 变体;Apple Silicon 上必须 `--platform linux/amd64`)
+- [ ] §4.2 DVLC smoke test 通过(`ros2 pkg executables` + `ldconfig` 都返回预期;两条 `docker run` 都加 `--platform linux/amd64`)
+- [ ] §6 `docs/ops/docker_image_log.csv` 存在,header 行齐全(含 `image_platform` + `host_platform`,二者都是 manifest 风格字符串如 `linux/amd64` / `linux/arm64`),每个 image 至少一行(image_id + upstream_commit + base_image + 平台字段 均填);header schema 一旦存在,不可静默改 schema(重跑会 fail-closed,见 §6)
 - [ ] §6 `THIRD_PARTY_LICENSES.md`(R0 待落)中 Kalibr / DVLC 条目 commit hash 与 csv 一致;若 `THIRD_PARTY_LICENSES.md` 尚不存在,本条仍处 `[ ]` —— 不阻断 §1-§6 标记 `[x]`
 
-全部 8 项 `[x]` 后,本 runbook 视为 **bench Docker plumbing closure**,可在 [`dependencies.md`](dependencies.md) §7 Gate A 对应行打勾(Kalibr bench Docker 构建通过)+ Gate A' 对应行打勾(DVLC bench 构建通过)。`[~]` 状态可记入 phase report 但不计 Gate closure。
+全部 9 项 `[x]` 后,本 runbook 视为 **bench Docker plumbing closure**,可在 [`dependencies.md`](dependencies.md) §7 Gate A 对应行打勾(Kalibr bench Docker 构建通过)+ Gate A' 对应行打勾(DVLC bench 构建通过 —— Apple Silicon 仿真路径同样计 closure,见 §0 R0.3 子项)。`[~]` 状态可记入 phase report 但不计 Gate closure。

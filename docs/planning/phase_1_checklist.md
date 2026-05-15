@@ -32,7 +32,7 @@
 - [ ] A.1.1 Python ≥ 3.11 + `uv`(`uv sync` 通过)
 - [ ] A.1.2 Git + LFS(若任何 capture 走 LFS)
 - [ ] A.1.3 OpenCV w/ contrib(`opencv-contrib-python` ≥ 4.10;ChArUco / AprilTag detectors)
-- [ ] A.1.4 ROS 发行版(**R0.3 阻断** — 二者择一并锁定):ROS 2 Humble (Ubuntu 22.04) 或 ROS 2 Iron;bench 与 Orin 同 distro
+- [~] A.1.4 ROS 发行版(**R0.3 部分 closure 2026-05-15** — bench DVLC = Humble + `linux/amd64` 仿真路径已锁定,详 `docs/ops/docker_setup.md` §0 + task_breakdown §2 R0.3;**剩余**:Humble vs Jazzy 最终 distro 锁定(`R0.3(a)` —— 影响 Kalibr Docker / apriltag_ros / Autoware 标定工具的统一 distro 选择)+ Orin on-vehicle 部署矩阵(`R0.3(b)`;DVLC 不上车,small_gicp / Open3D 待 R0.8 后随 Orin 一并决定;bench 与 Orin 不一定同 distro,旧"统一 distro"假设已 obsolete)
 - [ ] A.1.5 `linuxptp`(`ptp4l` + `phc2sys`)on bench + Orin;PTP master 源(GPS 模块 / bench switch)
 - [ ] A.1.6 I2C tools(`i2c-tools` 含 `i2ctransfer`)on bench host + Orin;`/dev/i2c-N` udev 规则
 - [ ] A.1.7 NumPy / SciPy / Pandas(残差统计 + 互相关)

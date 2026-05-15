@@ -54,7 +54,7 @@ Clone 到顶层(`<calibration-repo>/<dir>/`),gitignored。每个 clone 必须 pi
   # 上游 Dockerfile 构建;on-vehicle 验证完成前仅 bench 主路径。
   ```
 
-- [x] **direct_visual_lidar_calibration (DVLC, koide3)** —— MIT。Cam ↔ LiDAR(1b.X.M1P held-out cross-check + 在线 drift 顾问)。Bench 主用;on-vehicle ⚠ ROS+PCL+GTSAM+Ceres 依赖。
+- [x] **direct_visual_lidar_calibration (DVLC, koide3)** —— MIT。Cam ↔ LiDAR(1b.X.M1P held-out cross-check + Phase 3 maintenance recheck)。**Bench-only**;**不上车**(on-vehicle = out of scope,decision 2026-05-15)。Bench image = `koide3/gtsam_docker:humble`(`linux/amd64` only,Apple Silicon 走 `--platform linux/amd64` 仿真路径,详 `docker_setup.md` §0 + R0.3 部分 closure)。SuperGlue 路径硬禁(workflow §8)。
 
   ```bash
   cd <calibration-repo>
@@ -125,7 +125,7 @@ Clone 到顶层(`<calibration-repo>/<dir>/`),gitignored。每个 clone 必须 pi
 
 ## §3 ROS / 系统级工具链
 
-- [ ] **ROS 2 发行版** —— Humble / Jazzy 决策**待 R0.3 closure**。Kalibr(Docker)、DVLC、apriltag_ros、Autoware 标定工具均间接依赖。
+- [~] **ROS 2 发行版** —— **R0.3 部分 closure(2026-05-15)**:bench DVLC 走 Humble(`koide3/gtsam_docker:humble`,`linux/amd64` 仿真;详 `docker_setup.md` §0)已锁定。**剩余**:Humble vs Jazzy 最终 distro 决策(影响 Kalibr Docker、apriltag_ros、Autoware 标定工具的统一 distro 选择)+ on-vehicle (Orin) 部署矩阵(DVLC 不上车;small_gicp / Open3D 待 R0.8 后随 Orin 一并决定)。
 
   ```bash
   # R0.3 选定发行版后,按 ROS 官方文档安装。
