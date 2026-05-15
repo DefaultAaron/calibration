@@ -11,6 +11,8 @@ Cameras (2 per vehicle — same sensor, different lens):
 
 **Note on R2 SOP §2.1** — the legacy SOP listed Cam-W as SG3S-ISX031C-GMSL2F at 1920×1536 / 38° and Cam-T at 10°. The production rig instead has **two identical SG8S-AR0820C cameras** distinguished only by lens variant (H120 / H60). The SOP needs follow-up correction; until then, this README and `CLAUDE.md` are authoritative on sensor identity.
 
+> ⚠ **Stale, queued for R0.7 sweep** (2026-05-15): the LiDAR + baseline-position + sync descriptions below predate the 2026-05-15 CAD mount survey ([`docs/hardware/vehicle_mount.md`](docs/hardware/vehicle_mount.md)). Per CAD: M1P is at cab front-low (z ≈ 1182 mm), not roof; `baseline_id=250mm` is also at cab front-low (z ≈ 1173 mm), not roof; full rig has 1 M1P + **5 sub-LiDARs** (Hypothesis C working assumption: 2 Bpearl roof corners + 2 Helios 32 under-mirror + 1 Bpearl rear), not just 2 Helios 32. Treat [`docs/hardware/vehicle_mount.md`](docs/hardware/vehicle_mount.md) + [`docs/planning/calibration_scope.md`](docs/planning/calibration_scope.md) §一 "Frame tree 约定" as authoritative; this README will be rewritten in one batch when R0.7 closes (same protocol as the 2026-05-14 SG3S→SG8S sensor sweep).
+
 LiDAR (3 per vehicle):
 - **M1P** — RoboSense RS-LiDAR-M1P, roof-forward mount, MEMS solid-state, 120° H × 25° V FOV, 0.5–200 m range, 0.2° angular resolution, 10 Hz, PTP+GPS sync. Forward 3D ground-truth channel for distance proxy + depth fusion.
 - **Helios-L / Helios-R** — RoboSense Helios 32 (×2), under left/right mirrors for blind-spot coverage. 32-beam spinning, 360° H, 10 Hz, PTP sync. Geometry-only role for future R3 lateral fusion — not on the critical TL detection path.

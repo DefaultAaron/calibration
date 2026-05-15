@@ -142,7 +142,7 @@ Clone 到顶层(`<calibration-repo>/<dir>/`),gitignored。每个 clone 必须 pi
 
   读取无需单独的"森云 SDK";唯一仍缺的是 vendor EEPROM layout 文档(或从 4 只 dump 的 raw 字节流反向工程)。在 R0.2 中跟踪。
 
-- [ ] **RoboSense rslidar_sdk** —— M1P + Helios 32 的采集驱动。同一 SDK 系列覆盖三只 LiDAR。
+- [x] **RoboSense rslidar_sdk** —— M1P + Helios 32 的采集驱动。同一 SDK 系列覆盖三只 LiDAR。
 
   ```bash
   cd <capture-host-or-vehicle>

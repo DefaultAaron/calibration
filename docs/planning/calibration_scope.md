@@ -107,6 +107,8 @@ YUV 像素域与厂家存储的 K/D 系数域**必须先确定一致**才能跑�
 
 ### LiDAR 三联(M1P 主前向 + Helios 32 双盲区)
 
+> ⚠ **本小节(LiDAR 三联表 + 角色描述)stale,queued for R0.7 sweep**(2026-05-15):CAD 实测显示 rig 实际为 1 × M1P + **5 × `sub_lidar_*`**(Hypothesis C 工作假设:2 上 Bpearl + 2 Helios 32 + 1 后 Bpearl);M1P 在 cab 前下部(z ≈ 1182 mm)而非车顶。**权威源**:本节后续 "Frame tree 约定" + [`../hardware/vehicle_mount.md`](../hardware/vehicle_mount.md)。本小节文字将在 R0.7 confirm 后一次性 sweep(同 SG3S→SG8S protocol)。
+
 车队配置:**1 × M1P + 2 × Helios 32 = 3 LiDARs / 车**。
 
 | LiDAR | 型号 / 厂商 | 安装位置 | 类型 | 范围 | FOV(水平 × 垂直) | 角分辨率 | 帧率 | 时序同步 |
@@ -121,9 +123,34 @@ LiDAR 角色(继承自 R2 SOP §2.2 现实预期):**不**假设每盏灯 3D bbox
 
 LiDAR 锁定后,本节具体参数(尤其 Helios 32 的 FOV / 分辨率)需从 PDF 手册精确填入并把 `lidar_id` 模式确定(序列号 vs 出厂 ID)。
 
+### Frame tree 约定(2026-05-14 CAD survey 锁定)
+
+车端 ROS TF 拓扑(参 [`docs/relationship_schema.png`](../relationship_schema.png) `view_frames` 输出 + [`docs/front_pos.png`](../front_pos.png) + [`docs/back_pos.jpg`](../back_pos.jpg)):
+
+```
+base_link                       ← 车体中点(车辆坐标系原点)
+└── main_lidar                  ← M1P;rigid offset 来自机械 CAD,非标定估算
+    ├── camera_front / _rear / _left / _right(各自带 `_optical` REP-103 子)
+    ├── sub_lidar_front_{left,right}_{up,down} / sub_lidar_rear
+    └── radar_front / radar_rear
+```
+
+**核心约束(本项目所有发布矩阵的 frame_id / parent / child 字段必须服从)**:
+
+- `base_link` = 车辆中点(几何中心 / 后轴中点之一,具体定义由 R0.6 CAD survey 给出);`T_base_link ← main_lidar` 来自机械 CAD,**不**经标定估算(若需要可作零次 fit 校核)。
+- `main_lidar` 为所有 perception 传感器的 TF 父帧 —— 每只 sensor 在 TF 树中以 `T_main_lidar ← <sensor>` 表达,TF broadcaster 在车端发布该方向。
+- 本项目 `cam_to_lidar` 标定优化得到 `T_cam ← lidar`(图像 px 残差,详 [`workflow_v1.md`](workflow_v1.md) §1 †);published_matrix 持有此优化口径(单一权威),TF broadcaster 取逆得到 TF 树需要的 `T_main_lidar ← cam`。两方向互为同一刚体的可逆视图,**只存一份**(`T_cam_from_lidar`),消费侧按需派生。
+- `cam_to_lidar` 矩阵的 `lidar` 字段在 Phase 1b 主路径下 **始终指向 `main_lidar`(M1P)**;Cam ↔ 副 LiDAR(`sub_lidar_*`)走 rig tree 链式派生(`T_cam ← sub_lidar_X = T_cam ← main_lidar @ T_main_lidar ← sub_lidar_X`),不直接标定(详 [`task_breakdown.md`](task_breakdown.md) §4)。
+
+**rig identity 待 closure(R0.7 关联)**:`front_pos.png` / `back_pos.jpg` 中副 LiDAR 标签为 "Bpearl" / "后Bpearl"(RoboSense **Bpearl** = 半球近场 LiDAR,~30 m 量程,上半球全向);**CLAUDE.md 及本节 §一 LiDAR 表当前描述为 "Helios 32"**(32 线旋转,长距)——两者非同型号。R0.7 PDF 手册比对前,§一 LiDAR 表不更新,只在 TF tree 中以 `sub_lidar_*` 占位 frame_id;Bpearl/Helios 真值确认走与 SG3S→SG8S 同等级的 rig-identity 修订流程(见 §一 "关键事实")。
+
+**TL 检测关键路径子集**:`base_link → main_lidar → {camera_front (物理上为 Cam-W + Cam-T 双相机的合称 frame_id 用法),M1P 自身}`。Phase 1a 聚焦此子集;surround 相机(`_rear` / `_left` / `_right`)+ 5 颗副 LiDAR + 2 颗毫米波雷达落入 Phase 1b 或更晚扩展(若纳入项目范围)。范围确认待 R0.6 / R0.7 完成后正式落定;在此之前,scope §一 表保留 Cam-W / Cam-T + M1P + Helios-L/R 的现有内容作"现 TL 子集"权威,本节作"全 rig"补充视图。
+
+**Mount survey 数值**(2026-05-15,详 [`../hardware/vehicle_mount.md`](../hardware/vehicle_mount.md)):11 sensor 的 `T_base_link ← sensor` 平移 + reference-point 约定(camera = lens midpoint;H32 = cylinder center;Bpearl = hemisphere center;M1P = surface center along midline)+ Hypothesis C 副 LiDAR 推断(2 Bpearl + 2 Helios32 + 1 Bpearl)+ R0.6 子项检查表已归档。**Hypothesis C R0.7 confirm 前仅 dry-run**,不进生产 published_matrix(`sensor_family=pending` publisher 拒绝);**三条与 CLAUDE.md / 本节 §一 LiDAR 表的冲突**(M1P "Roof, forward" / 250mm "at roof" / "Helios 32 ×2 only" — CAD 实测均不符)**待 R0.7 sweep**(同 SG3S→SG8S 修订流程)。
+
 ### 同步(PTP,与 R2 SOP §2.3 完全对齐)
 
-PTP(IEEE 1588)服务器 + 相机外触发,3 个 LiDAR 跑同一 PTP 域。所有时间戳从同一 epoch 走,漂移目标 **< 1 ms**。
+PTP(IEEE 1588)服务器 + 相机外触发,**rig 中所有 LiDAR**(具体数量取决于 R0.6(e) `TL_subset` vs `full_11_sensor_rig` 决策;详 §一 + Frame tree 约定)跑同一 PTP 域。所有时间戳从同一 epoch 走,漂移目标 **< 1 ms**。
 
 | 漂移 | 状态 | 处置 |
 |---|---|---|
@@ -211,7 +238,7 @@ provenance:         {calibration_repo_commit, vendored_tool_commit | factory_doc
 |---|---|---|
 | `intrinsic` | **正好一个** sensor_id —— `sensor: {channel: Cam-W \| Cam-T, serial}` | 不要求其他通道或 LiDAR 字段 |
 | `cam_cam_projection_extrinsic` | `camera_w: {serial}`, `camera_t: {serial}`, `usage_contract: projection_only`, `forbidden_downstream: [disparity_computation, depth_from_stereo, rectified_pair_baseline]`, `translation_serializable: false` | 不要求 lidar_id;**禁** `cam_to_cam` 通用 kind(anti-stereo 契约,详 [`workflow_v1.md`](workflow_v1.md) §11);schema validator 缺 `usage_contract` → 拒发布 |
-| `cam_to_lidar` | `camera: {channel, serial}`, `lidar: {model: M1P\|Helios-L\|Helios-R, serial}`, **`transform_direction: T_cam_from_lidar`(枚举,固定值)**, **`parent_frame: camera`**, **`child_frame: lidar`**, **`matrix: {key: T_cam_from_lidar, value: <4×4>}`**(矩阵主键名固定为 `T_cam_from_lidar`,以匹配方向声明) | LiDAR 锁定**前** `serial` 可填 `pending`,但 `model` 必须确切,且矩阵不进生产路径。**优化方向决策**:全项目 `cam_to_lidar` 矩阵统一存 `T_cam←lidar`(把 LiDAR frame 点变换到相机 frame),残差度量在图像 px 域(`normalized_px_residual`)—— 详 [`workflow_v1.md`](workflow_v1.md) §1 †。Publisher(§12 Step 1)拒绝任何 `transform_direction ≠ T_cam_from_lidar` 或 matrix key 名不匹配的发布,防止 inverse `T_lidar_from_cam` 误发布而下游误用 |
+| `cam_to_lidar` | `camera: {channel, frame_id, serial}`, `lidar: {frame_id: main_lidar, sensor_family: M1P \| pending, serial}`, **`transform_direction: T_cam_from_lidar`(枚举固定值;math 方向)**, **`tf_parent_frame: main_lidar`(TF 树父帧,固定)**, **`tf_child_frame: <camera._optical frame_id>`(REP-103)**, **`matrix: {key: T_cam_from_lidar, value: <4×4>}`** | **本 kind 仅描述 Cam ↔ `main_lidar`(M1P)直接标定的矩阵**;Cam ↔ `sub_lidar_*` 不发布独立 matrix,运行时由 TF tree 组合 `cam_to_lidar(cam, main_lidar)` + `lidar_to_lidar(main_lidar, sub_lidar_*)` 派生(详 [`task_breakdown.md`](task_breakdown.md) §4 1b.X.SubLidar,只产 closure_report 不产新矩阵)。**TF 字段 vs math 字段分离**(2026-05-15 codex 审查引入):`tf_parent_frame` / `tf_child_frame` 描述 TF 树拓扑(broadcaster 在车端就按此方向广播 `T_main_lidar ← cam_optical`);`transform_direction` + matrix 主键名描述 published_matrix 持有的 math 方向(优化口径 `T_cam←lidar`,详 [`workflow_v1.md`](workflow_v1.md) §1 †);二者刚体可逆,broadcaster 发布到 TF 时取逆,published_matrix 只存优化口径单份避免双向漂移。`sensor_family` 独立字段,R0.7 confirm 前可为 `pending`(M1P 本期已确认 `M1P`,基本不会 pending);带 `pending` 的矩阵只能 dry-run,不可发布生产。Publisher(§12 Step 1)拒发布以下任一:`transform_direction ≠ T_cam_from_lidar`、`tf_parent_frame ≠ main_lidar`、`lidar.frame_id ≠ main_lidar`、matrix key 名不匹配、`sensor_family=pending` 进生产路径 |
 | `lidar_to_lidar` | `lidar_a: {...}`, `lidar_b: {...}` | 两个 LiDAR 都填 |
 | `time_offset` | 参与同步的传感器 ID 列表 | offset 单位 ns;参考通道明确标 |
 
@@ -235,8 +262,8 @@ provenance:         {calibration_repo_commit, vendored_tool_commit | factory_doc
 | **Cam-W ↔ Cam-T 外参(per-baseline,**非** stereo)** | 用厂家内参 + 共视靶(本项目场地)估外参;主用途是 Cam-T → Cam-W 像素投影对齐 + fusion ROI mask + co-labeling QA | Kalibr 多相机模式;`camodocal`。**禁用** stereo 测距(R2 SOP L339:**同型号但异镜头**(H120 vs H60,FX 差 ~2×)+ ≤25 cm baseline + 远距 stereo depth 分辨率不足)。评估**必须**在 Cam-T cone ⊂ Cam-W 中心重叠区内做 |
 | **Cam-W ↔ M1P 外参**(主前向 cam ↔ LiDAR,关键路径) | 基于反光板 / AprilTag 反光靶,前向共视区域采集。**优化方向 = LiDAR → Camera**(优化 `T_cam←lidar`,残差在图像 px 域算)— 详 [`workflow_v1.md`](workflow_v1.md) §1 † | Autoware `extrinsic_calibration_manager`、`lidar_camera_calibrator`(基于靶);`direct_visual_lidar_calibration`(target-less)作为复核;`apriltag_ros` 做靶检测 |
 | **Cam-T ↔ M1P 外参** | 同上方向(LiDAR → Camera,图像 px 残差);靶需远 / 大以填满 Cam-T H60 镜头实测 ~54° 视场(中心子集 + 远距占面);具体规格详 [`workflow_v1.md`](workflow_v1.md) §10 | 同上 |
-| **Cam-W ↔ Helios-L / Helios-R 外参** | Helios 是侧后盲区 LiDAR,与前向相机重叠极少;主目的是**车体框架对齐**而非 fusion。可用 (a) 车顶平台已知靶 + 车上标记 / (b) 车体 CAD 先验 + 局部精修 | Autoware `extrinsic_calibration_manager`(支持多 LiDAR);`direct_visual_lidar_calibration` 在拐角处少量共视点上 |
-| **M1P ↔ Helios-L / Helios-R 外参(LiDAR-LiDAR)** | 主前向 ↔ 侧盲区,在车体接口处少量共视 + 多次车体姿态 / 标定靶切换。**Phase 1 优先级低**,可推迟到 R3 横向 fusion 需要时 | ICP / NDT(Open3D、`small_gicp`);Autoware multi-LiDAR;`lidar_align`(若有 IMU) |
+| **Cam ↔ `sub_lidar_*` 外参** | 副 LiDAR 在盲区 / 侧后,与前向相机重叠极少;主目的是**车体框架对齐**而非 fusion。**禁止直接标定** —— 走 rig tree 链式派生 `T_cam ← sub_lidar_X = T_cam ← main_lidar @ T_main_lidar ← sub_lidar_X`(详 [`task_breakdown.md`](task_breakdown.md) §4 1b.X.SubLidar);仅在 mount survey + side staging 允许时尝试直接 target-based 作 cross-check | Autoware `extrinsic_calibration_manager`(支持多 LiDAR);`direct_visual_lidar_calibration` 在拐角处少量共视点上(cross-check) |
+| **`main_lidar` ↔ `sub_lidar_*` 外参(LiDAR-LiDAR)** | 主前向 ↔ 盲区 / 侧后;scope-dependent(`TL_subset` 不需要;`full_11_sensor_rig` 5 对);R0.7 confirm `sensor_family` 前 `pending` 仅 dry-run | ICP / NDT(Open3D、`small_gicp`);Autoware multi-LiDAR;`lidar_align`(若有 IMU) |
 | **相机 ↔ LiDAR 外参(无靶 / target-less,**仅复核 / 维护用,不做首次发布**)** | 仅作为 **(a)** 月度维护性 recheck:对比静态 target-based baseline 是否漂移;**(b)** Phase 3 维护性重标定的辅助路径(R2 SOP §2.4 月度)。**禁止**作为某一 baseline 的首次 published matrix 来源 —— 该路径必须由 target-based(上两行)初次确立 | `direct_visual_lidar_calibration`(koide3,NID 互信息) |
 | **时序对齐验证(PTP 之外的软对齐)** | LiDAR 点时戳 ↔ 相机帧时戳的互相关,每次出车 5 分钟段必跑(R2 SOP §2.4) | 自研脚本调用 OSS 时间互相关库;若有 IMU,Kalibr IMU-camera 估 time offset |
 

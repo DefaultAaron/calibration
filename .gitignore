@@ -67,6 +67,7 @@ apriltag_ros/
 CalibrationTools/
 SensorsCalibration/
 apollo/
+rslidar_sdk/
 # Add more as they land:
 # lidar_camera_calibrator/
 # autoware_calibration_tools/

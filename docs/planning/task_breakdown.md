@@ -4,7 +4,7 @@
 
 > **核心范围决策**:
 > - **相机标定**(intrinsics + Cam-W↔Cam-T projection extrinsic)= **REQUIRED**,门禁进入下一阶段
-> - **LiDAR 标定**(LiDAR-LiDAR rig tree: M1P + 2× Helios 32)= **REQUIRED**,门禁进入下一阶段
+> - **LiDAR 标定**(`main_lidar` 自检 + scope-dependent `sub_lidar_*` 注册;详 §3)= **REQUIRED**,门禁进入下一阶段
 > - **跨模态标定**(Cam ↔ LiDAR)= **BEST PRACTICE**,**不**门禁下一阶段;并行推进,完成后启用 fusion / OCaMo / 距离 GT 等增强能力
 
 ## §1 门禁规则总览
@@ -14,7 +14,7 @@ R0(11 个阻断项,分 Gate A/A'/B/C —— 详 §2)
    ↓
 Phase 1a(REQUIRED,门禁 Phase 2 进入)
    ├── 1a.C  相机标定(内参 + Cam-W↔Cam-T projection 外参)
-   ├── 1a.L  LiDAR 标定(多 LiDAR rig tree:M1P + 2× Helios 32)
+   ├── 1a.L  LiDAR 标定(`main_lidar` 自检 + scope-dependent `sub_lidar_*` 注册;详 §3)
    └── 1a.T  时序对齐验证
    ↓                                              ↘
 Phase 2(1a 完成后进入)                            Phase 1b(BEST PRACTICE,并行,不门禁)
@@ -43,8 +43,8 @@ Phase 3(1a + Phase 2 baseline 后)             1b 完成 → Phase 2 fusion-awar
 | R0.3 | ROS 发行版 + bench vs on-vehicle 部署拆分 | A | 1a.L, 1b.X(DVLC / small_gicp / Open3D aarch64 path) | 待办 |
 | R0.4 | GPL-3.0 工具法律立场 | A' | 仅 1b.X(TIER IV CalibrationTools bench 使用?1a 主栈不含 GPL 工具) | 待办 |
 | R0.5 | 1b 远距 retroreflective AprilTag 靶硬件 | A' | 仅 1b.X.M1P Cam-T↔M1P(0.5m×0.5m retroreflective 3M DG3;详 [`workflow_v1.md`](workflow_v1.md) §10)。1a 相机标定使用普通 ChArUco / AprilTag(打印件即可,不计 R0) | 待办 |
-| R0.6 | 车辆 CAD / mount survey | A | 1a.L, 1b.X(初始 extrinsic priors) | 待办 — **已知**:50mm 牌照下,250mm 车顶,M1P 车顶前向,Helios-L/R 后视镜下盲区 |
-| R0.7 | Helios 32 详细规格 + LiDAR `serial` 模式 | A | 1a.L(精确 FOV / 角分辨率 / 测距;`lidar_id` 厂家序列 vs 项目内部序列) | 待办 — 从 `docs/hardware/LiDAR/Helios 32 产品手册.pdf` 提取并写回 `CLAUDE.md` 表 |
+| R0.6 | 车辆 CAD / mount survey + Frame tree 约定 | A | 1a.L, 1b.X(初始 extrinsic priors + TF 字段) | **进展(2026-05-15,详 [`docs/hardware/vehicle_mount.md`](../hardware/vehicle_mount.md) §七)** — Frame tree 约定 + 11 sensor 平移数值 + reference-point 约定均锁定;**剩余阻断 Gate A**:(a) `base_link` 纵向参考点几何定义 / (d) +y 方向 REP-105 校核 / (e) 全 rig 范围决策(`TL_subset` vs `full_11_sensor_rig`)/ (f) Hypothesis C 拍照+PDF confirm(与 R0.7 同步)/ (g) 旋转分量 / (h) SN↔frame_id↔baseline_id 映射。完整 closure 前 1a execution 走 Gate A bypass 流程。 |
+| R0.7 | LiDAR family identity 重确认 + 详细规格 + `serial` 模式 | A | 1a.L(`sensor_family` 字段确定;tool 调参) | **进展(2026-05-15,详 [`docs/hardware/vehicle_mount.md`](../hardware/vehicle_mount.md) §四 Hypothesis C)** — 工作假设 = 混合 Bpearl + Helios 32(2 上 Bpearl + 2 Helios32 + 1 后 Bpearl),confirm 前仅 dry-run。**剩余**:(a) 拍照对照 / (b) PDF 手册比对 / (c) SN↔frame_id 映射 / (d) confirm 后批量 sweep CLAUDE.md + scope §一 + README.md(同 SG3S→SG8S)。 |
 | R0.8 | **Publisher / resolver / schema validator MVP skeleton** | B | 任何 1a/1b 矩阵发布 | 待办 — `scripts/publish_matrix.py` + `scripts/manifest_resolver.py` + `scripts/validate_matrix_schema.py` fail-closed 骨架;CI smoke test green;HMAC 钥匙托管按 PH.7 runbook;详 `workflow_v1.md` §12 + §13(本仓 §7 PH.1/PH.3/PH.5 的最小可行版本) |
 | R0.9 | **集成契约 v0(`docs/integration/v0_protocol.md`)** | B | 1a 任何矩阵发布到 traffic-light | 待办 — 与 traffic-light `inference/` 维护者(本人)对齐 `calibration_scope.md` §五 两条权威路径的具体执行 |
 | R0.10 | **Extrinsic change protocol(`docs/integration/extrinsic_change_protocol.md`)** | C | R1 phase report closure(任何外参变更回流) | 待办 — 1b 完成时何时触发 traffic-light R2 dataset LiDAR-aided 距离 GT 重算 |
@@ -98,16 +98,27 @@ R0 项编号(R0.1-R0.11)与 gate 分类**正交**:gate 反映依赖关系,编号
 
 ### 1a.L LiDAR 标定(门禁 Phase 2)
 
-LiDAR 厂家通常出厂校准 intrinsics(beam angle correction / timing offset / intensity);本项目主要做**多 LiDAR rig tree extrinsic**。
+LiDAR 厂家通常出厂校准 intrinsics(beam angle / timing / intensity);本项目做 **`main_lidar` 自检 + scope-dependent `sub_lidar_*` rig tree 注册**。
+
+**Scope-dependent**(R0.6(e) 决定):
+- `TL_subset`(R0.6(e) 决定前的缺省视图):rig 关键路径仅 1 颗 `main_lidar`(M1P);1a.L 只需 1a.L.0 自检即关闭。
+- `full_11_sensor_rig`(R0.6(e) 决定纳入全 rig 后):1a.L.0 + 5 个 `main_lidar ↔ sub_lidar_*` 注册 + 闭环验证。
 
 | 子任务 | 工具 | 产出 | 通过判据 |
 |---|---|---|---|
-| 1a.L.1 — M1P ↔ Helios-L 注册 | `small_gicp` GICP/VGICP 在 plane-rich 场景多车位 | `matrix_kind: lidar_to_lidar` published | ICP fitness > threshold(R0 实测定);round-trip 残差 P95 < 2cm |
-| 1a.L.2 — M1P ↔ Helios-R 注册 | 同上 | 同上 | 同上 |
-| 1a.L.3 — Helios-L ↔ Helios-R 链式派生 | M1P chain composition + 闭环验证 | published_matrix(derived) | 闭环验证:Helios-L → M1P → Helios-R round-trip residual < 3cm;**禁止**直接 ICP 估算 (使用闭环 check) |
-| 1a.L.4 — Rig tree 闭环验证 | 自研 closure check | `runs/lidar_to_lidar/<run_id>/closure_report.md` | 已知 target 在 M1P + Helios-L + Helios-R 三视下投影一致性 < threshold |
+| 1a.L.0 — `main_lidar` 自检 + 时序基线(永远必要) | `rs_lidar_sdk` raw frame 抽样 + 时间戳校核 | `runs/lidar_to_lidar/main_lidar_<run_id>/self_check.json` | M1P 持续 10 Hz;PTP 与 1a.T 一致;无 dropped scan |
+| 1a.L.1 — `main_lidar ↔ sub_lidar_front_left_up` 注册(仅 `full_11_sensor_rig`) | `small_gicp` GICP/VGICP plane-rich 多车位;`sensor_family` 待 R0.7 确认 | `matrix_kind: lidar_to_lidar` published(`lidar_a.frame_id: main_lidar`, `lidar_b.frame_id: sub_lidar_front_left_up`) | ICP fitness > threshold(R0 实测定);round-trip 残差 P95 < 2 cm |
+| 1a.L.2 — `main_lidar ↔ sub_lidar_front_right_up` 注册(仅 `full_11_sensor_rig`) | 同上 | 同上 | 同上 |
+| 1a.L.3 — `main_lidar ↔ sub_lidar_front_left_down` 注册(仅 `full_11_sensor_rig`) | 同上 | 同上 | 同上 |
+| 1a.L.4 — `main_lidar ↔ sub_lidar_front_right_down` 注册(仅 `full_11_sensor_rig`) | 同上 | 同上 | 同上 |
+| 1a.L.5 — `main_lidar ↔ sub_lidar_rear` 注册(仅 `full_11_sensor_rig`) | 同上 | 同上 | 同上 |
+| 1a.L.6 — Rig tree 闭环验证(仅 `full_11_sensor_rig`) | 自研 closure check | `runs/lidar_to_lidar/<run_id>/closure_report.md` | 已知 target 在 `main_lidar` + 任两 `sub_lidar` 同视下投影一致性 < threshold;`sub_lidar_X ↔ sub_lidar_Y` 仅由 main_lidar chain 派生,**禁止**直接 ICP 估算 |
 
-**1a.L 总门禁**:1a.L.1 AND 1a.L.2 AND 1a.L.3 AND 1a.L.4 通过。
+**1a.L 总门禁**(scope-aware):
+- `TL_subset`:1a.L.0 通过
+- `full_11_sensor_rig`:1a.L.0 AND 1a.L.1 AND … AND 1a.L.6 通过
+
+**注**:R0.7 confirm `sensor_family` 前(Hypothesis C 工作假设:2 Bpearl + 2 Helios32 + 1 Bpearl),工具与调参用 small_gicp 的 sensor-family-agnostic 默认;confirm 后按 family 复评(Bpearl 半球近场 vs Helios 32 32 线旋转,scan pattern 不同 → ICP 参数可能分别调)。
 
 ### 1a.T 时序对齐验证(门禁 Phase 2)
 
@@ -145,19 +156,22 @@ Cross-calibration 提供 fusion / LiDAR-aided 距离 GT / OCaMo 漂移监控等�
 | 1b.X.M1P.50.T — 50mm Cam-T ↔ M1P | 同上,large/far tag per §10 spec | 同上 | 同上 + 必填 DVLC target-less held-out cross-check | 50mm 车型 Cam-T ↔ M1P fusion(远距 TL 距离 GT) |
 | 1b.X.M1P.250.{W,T} — 250mm 同上 | 同上 | 同上 | 同上 | 250mm 车型对应 fusion |
 
-### 1b.X.Helios — Cam ↔ Helios 派生 + 闭环
+### 1b.X.SubLidar — Cam ↔ `sub_lidar_*` 链式闭环验证(仅 `full_11_sensor_rig`)
 
-**禁止直接标定** Cam ↔ Helios(under-mirror mount,无前向 cam 重叠)。通过 rig tree 链式派生(方向均为 `T_destination←source`,与全项目 `T_cam_from_lidar` 约定一致):
+**禁止直接标定** Cam ↔ `sub_lidar_*`(under-mirror / blind-spot / rear mount,无前向 cam 重叠)。同样**不发布独立 published_matrix**:`T_cam ← sub_lidar_X` 在运行时由 TF tree 组合两条已发布矩阵得到 ——
 
 ```
-T_cam←Helios_L = T_cam←M1P @ T_M1P←Helios_L
-T_cam←Helios_R = T_cam←M1P @ T_M1P←Helios_R
+T_cam ← sub_lidar_X = T_cam ← main_lidar @ T_main_lidar ← sub_lidar_X
+                       \____________/    \________________________/
+                        cam_to_lidar      lidar_to_lidar
+                        (1b.X.M1P 已发布)  (1a.L.1 .. 1a.L.5 已发布)
 ```
+
+本节只做**闭环验证**(确保链式组合在 held-out 场景上不超 threshold),只产 closure_report,**不**进 publisher、**不**新增 matrix_kind(详 [`calibration_scope.md`](calibration_scope.md) §二 `cam_to_lidar` 行末段)。
 
 | 子任务 | 产出 | 通过判据 | 启用能力 |
 |---|---|---|---|
-| 1b.X.Helios.derive | published_matrix(链式派生,在 provenance.consumes 中显式标 `derived_from`) | rig tree 闭环验证:held-out 场景已知 target 同时被 cam + Helios 见到 → 链式投影误差 < threshold | 横向 / barrier fusion(R3 候选) |
-| 1b.X.Helios.closure | `runs/cam_to_lidar/<run_id>/closure_report.md` | Cam-W → M1P → Helios-L round-trip projection residual 在 fusion ROI 内 < 5px | 启用横向 fusion 评估 |
+| 1b.X.SubLidar.closure | `runs/cam_to_lidar/<run_id>/sub_lidar_closure_<X>.md`(closure report;表头 `consumes: [<cam_to_lidar.matrix_id (cam, main_lidar)>, <lidar_to_lidar.matrix_id (main_lidar, sub_lidar_X)>]`;**不**进 publisher;`lidar.sensor_family` 来自 1a.L.X published_matrix,本节不复定义) | held-out 场景已知 target 同时被 cam + `sub_lidar_X` 见到 → 链式投影误差 ≤ threshold;`Cam-W → main_lidar → sub_lidar_X` round-trip projection residual 在 fusion ROI 内 < 5 px | 横向 / barrier fusion(R3 候选) |
 
 ### 1b 完成度逐级解锁
 
@@ -232,7 +246,7 @@ R1(Phase 1a 主路径):
 ```
 Week 1    : 1a.C.intrinsic(4 个 factory read + validate;并行 Cam-W / Cam-T)
 Week 2    : 1a.C.extrinsic(50mm + 250mm Kalibr 各一轮)+ PH.1/PH.3 skeleton
-Week 3    : 1a.L 多 LiDAR 注册(small_gicp;3 个 LiDAR rig tree)
+Week 3    : 1a.L `main_lidar` 自检 + scope-dependent `sub_lidar_*` 注册(small_gicp)
 Week 4    : 1a.T 时序对齐 + Phase 1a closure review
 ```
 
@@ -244,7 +258,7 @@ R2+(per round 节奏对齐 traffic-light R2 SOP):
 R2.1      : 1b.X.M1P.50.W(50mm 车型 Cam-W ↔ M1P 首发)→ OCaMo 50mm 启用
 R2.2      : 1b.X.M1P.50.T  → 50mm 完整 cross-cal
 R2.3      : 1b.X.M1P.250.{W,T} → 250mm 完整 cross-cal
-R3+       : 1b.X.Helios derivation + 横向 fusion
+R3+       : 1b.X.SubLidar closure 验证 + 横向 fusion
 ```
 
 ## §9 任务追踪建议

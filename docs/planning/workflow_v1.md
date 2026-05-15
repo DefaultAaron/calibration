@@ -14,7 +14,7 @@
 |---|---|---|---|---|---|
 | 1 | **OpenCV** | Apache-2.0 | ✓ | ✓ (aarch64 well-supported) | 工厂内参验证;ChArUco 采集;recal fallback;残差 schema 实现;Cam-W↔Cam-T extrinsic glue (with anti-stereo guard) |
 | 2 | **Kalibr multi-cam** | BSD | ✓ | ⚠ Docker; bench primary | **Cam-W↔Cam-T projection-only extrinsic 主路径**;cam-IMU temporal alignment (if IMU 接入) |
-| 3 | **`koide3/small_gicp` + Open3D** | MIT + MIT | small_gicp ✓; Open3D ⚠ | small_gicp ✓ source-build (JOSS 2024); Open3D ⚠ Orin source-build, no CUDA | M1P↔Helios-L/R registration;evidence/plots |
+| 3 | **`koide3/small_gicp` + Open3D** | MIT + MIT | small_gicp ✓; Open3D ⚠ | small_gicp ✓ source-build (JOSS 2024); Open3D ⚠ Orin source-build, no CUDA | `main_lidar ↔ sub_lidar_*` registration(scope-dependent);evidence/plots |
 
 **Phase 2/3 advisory layer**: **`moravecj/OCaMo`** (MIT, IEEE 2024, 98% rotational drift accuracy) — **read-only monitoring only**, NEVER load-bearing for safety. 仅路由到 Tier 1-2 (operational),Tier 3+ 需人工或确定性触发。
 
@@ -32,9 +32,9 @@
 | **Cam-W ↔ Cam-T projection-only extrinsic** | **Kalibr multi-cam** (per `baseline_id`) | OpenCV bundle-adjustment glue;camodocal | **Hard guard**: 残差仅在 Cam-T center cone 重叠区内评估;`matrix_kind: cam_cam_projection_extrinsic` (非 `cam_to_cam`);required field `usage_contract: projection_only`;publisher 拒绝缺失字段;§11 AST scanner 检测下游 stereo 用法 |
 | Cam-W ↔ M1P extrinsic | **Target-based** OpenCV + retroreflective AprilTag + M1P plane fit。**优化方向 = LiDAR → Camera**(优化 `T_cam←lidar`,残差在图像 px 域算)— 详本节脚注 † | DVLC target-less mode (无 SuperGlue) | Near 2-5m / mid 8-15m / far 28-30m 各 ≥5 placements;per-distance-bin 残差;图像域 `normalized_px_residual.p95 < 2 px` |
 | **Cam-T ↔ M1P extrinsic** | **Target-based** (locked target spec §10)— 同上 LiDAR → Camera 方向;target-less NOT primary | DVLC target-less 仅作 cross-check(每次发布**强制** held-out 场景 cross-check) | 详 §10 observability spec;图像域残差判据同 Cam-W↔M1P |
-| Cam ↔ Helios extrinsic | **通过 rig tree 链式派生**:`T_cam←Helios = T_cam←M1P @ T_M1P←Helios`,禁止直接标定 | 仅在 mount survey + side staging 允许时尝试直接 target-based | **闭环检查**: held-out 场景中已知 target 同时被 Cam 与 Helios 见到 → 链式变换的投影误差(图像 px 域)≤ threshold;失败 = 链有累积漂移 |
-| M1P ↔ Helios-L, M1P ↔ Helios-R | `small_gicp` GICP/VGICP 在 ≥5 vehicle poses + plane-rich 场景 | Open3D ICP/NDT | 闭环: M1P→Helios-L→M1P round-trip 残差;ICP fitness threshold + correspondence rejection |
-| Helios-L ↔ Helios-R | 通过 M1P chain 派生(不重估) | 直接 ICP 仅作闭环验证 | Round-trip 残差 |
+| Cam ↔ `sub_lidar_*`(副 LiDAR)extrinsic | **通过 rig tree 链式派生**:`T_cam←sub_lidar_X = T_cam←main_lidar @ T_main_lidar←sub_lidar_X`,禁止直接标定 | 仅在 mount survey + side staging 允许时尝试直接 target-based | **闭环检查**:held-out 场景已知 target 同时被 Cam 与 sub_lidar 见到 → 链式变换投影误差(图像 px 域)≤ threshold;失败 = 链有累积漂移 |
+| `main_lidar` ↔ 每个 `sub_lidar_*`(scope-dependent;R0.6(e) 决定纳入数) | `small_gicp` GICP/VGICP 在 ≥5 vehicle poses + plane-rich 场景;`sensor_family` 待 R0.7 确认 | Open3D ICP/NDT | 闭环:`main_lidar → sub_lidar_X → main_lidar` round-trip 残差;ICP fitness threshold + correspondence rejection |
+| `sub_lidar_*` 互相之间 | 通过 `main_lidar` chain 派生(不重估) | 直接 ICP 仅作闭环验证 | Round-trip 残差 |
 | Time alignment | 自研 ROS 2 bag timestamp validator + OpenCV feature-track cross-correlation | Kalibr cam-IMU (仅 IMU 接入时) | 追踪 max + consecutive streaks + calibration-frame-specific offset(单靠 P99 漏 burst) |
 | **Phase 2 在线监控 (advisory)** | **OCaMo + LTO** (read-only,flag for human review) | — | **非硬触发**;输出喂入 Phase 3 severity tiers |
 | **Phase 3 维护性重标定** | Severity-tiered 触发器(§5) | — | 复合 OR 语义:任一触发器 → 至少 Tier 2 |
@@ -50,6 +50,7 @@
   3. **OSS 工具共识**:DVLC(koide3)、Autoware `extrinsic_calibration_manager`、`lidar_camera_calibrator` 一致使用 LiDAR → Camera 优化方向 + 图像 px 残差(§A.3 / §A.4 决策表共同选择此方向)。
 - **下游 transform 表达**:存 `T_cam←lidar` 进 published_matrix;若 traffic-light 消费侧需要 `T_lidar←cam` 取逆即可,可逆但保留单一权威方向。
 - **anti-pattern(禁止)**:把相机像素反投影到 LiDAR space + ICP 到 LiDAR 点云 → 反方向、丢深度信息、残差度量难统一。
+- **与车端 TF tree 的关系**:车端 ROS TF 约定 `base_link → main_lidar → <sensor>`(详 [`calibration_scope.md`](calibration_scope.md) §一 "Frame tree 约定")。Published_matrix schema(scope §二 `cam_to_lidar` 行)将 "TF 字段" 与 "math 字段" 显式分离:`tf_parent_frame` / `tf_child_frame` 与 TF 拓扑一致(broadcaster 直接广播 `T_main_lidar ← cam_optical`);`transform_direction` + matrix 主键名记录 math 优化方向(`T_cam←lidar`)。二者同一刚体可逆,broadcaster 发布到 TF 时取逆,published_matrix 只存优化口径单份避免双向漂移。`lidar.frame_id` 主路径固定 `main_lidar`(M1P);Cam ↔ 副 LiDAR(`sub_lidar_*`)走 rig tree 链式派生(详 [`task_breakdown.md`](task_breakdown.md) §4 1b.X.SubLidar)。
 
 ---
 
@@ -69,8 +70,8 @@ Phase 1 拆为 **1a(REQUIRED,门禁 Phase 2)** + **1b(BEST PRACTICE,并行,**不
        失败 → fallback recalibration → intrinsic_source=project_recal
 3.  Cam-W ↔ Cam-T projection-only extrinsic (per baseline 50mm + 250mm 各一份)
        Kalibr multi-cam,Cam-T center cone 评估
-4a. M1P ↔ Helios-L, M1P ↔ Helios-R — small_gicp 多车位
-5a. Helios-L ↔ Helios-R — 经 M1P chain 派生(闭环验证)
+4a. `main_lidar ↔ sub_lidar_*` registration(scope-dependent;`TL_subset` 仅 1a.L.0 self-check,`full_11_sensor_rig` 5 个 sub_lidar 配对;详 [`task_breakdown.md`](task_breakdown.md) §3 1a.L)— small_gicp 多车位
+5a. `sub_lidar_*` 互相之间 — 经 main_lidar chain 派生(闭环验证,`full_11_sensor_rig` 时执行)
 6a. Time-alignment validation(5 分钟跑动 target segment)
 7a. 通过 §12 atomic publisher 发布 1a 矩阵到 traffic-light
 ```
@@ -82,7 +83,7 @@ Phase 1 拆为 **1a(REQUIRED,门禁 Phase 2)** + **1b(BEST PRACTICE,并行,**不
 ```
 4b. Cam-W ↔ M1P extrinsic (per baseline) — target-based + retro AprilTag(§10 pilot gate)
 5b. Cam-T ↔ M1P extrinsic (per baseline) — target-based,far/large tag (§10)
-6b. Cam ↔ Helios — 经 rig tree 派生(闭环验证)
+6b. Cam ↔ `sub_lidar_*` — 经 main_lidar chain 派生(闭环验证,`full_11_sensor_rig` 时执行)
 7b. 1b 矩阵通过 §12 atomic publisher 发布;每完成一组逐项启用 fusion / OCaMo / LiDAR-aided 距离 GT 能力
 ```
 
@@ -114,7 +115,7 @@ OCaMo + LTO 持续监控 LiDAR↔camera extrinsic。输出:残差时序 + rotati
 所有阶段共享:
 - Matrix YAML schema 定义于 [`calibration_scope.md`](calibration_scope.md) §二(factory_archive A 分支 + published_matrix B 分支,kind-conditional 必填字段,split freshness semantics)
 - `residuals.json` schema(n_samples, RMS/median/P95, per-distance bins, per-target-pose, outlier policy, time-offset stats, pass/fail rule version)
-- Sensor ID 约定(Cam-W, Cam-T, M1P, Helios-L, Helios-R + serials)
+- Sensor ID + frame_id 约定(Cam-W, Cam-T, `main_lidar` = M1P, `sub_lidar_*` × 5 + serials;frame_id 优先,`sensor_family` 独立字段 — 详 [`calibration_scope.md`](calibration_scope.md) §二 schema)
 - Frame 约定(T_parent_child SE(3);covariance if available)
 - `baseline_id` 纪律(50mm / 250mm;**禁止** 混用)
 - Provenance 字段(calibration_repo_commit, vendored_tool_commit, factory_doc_ref where applicable)
