@@ -186,7 +186,7 @@ Clone 到顶层(`<calibration-repo>/<dir>/`),gitignored。每个 clone 必须 pi
 
 每个 Gate closure 的最小集。下面每条都是**汇总**复选框 —— 实际命令见 §1-§5。
 
-**Gate A(5 项,阻断 Phase 1a / Phase 2 进入)**:
+**Gate A(5 项,阻断 Phase 1a / Phase 2 进入;R0.12 已 closed(Watchlist;SG3S 登记 + 部署记录);R0.12.1 = Watchlist Gate-conditional(SG3S calibration readiness;升级 Gate A iff R0.6(e)=`full_11_sensor_rig`);见 task_breakdown §2)**:
 
 - [ ] §1 Python 依赖装好(`uv sync --extra camlidar --extra lidar` 通过;或 `uv sync --all-extras`)
 - [ ] §2.1 Kalibr clone + bench Docker 构建通过

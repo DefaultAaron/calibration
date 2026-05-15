@@ -63,7 +63,7 @@ Phase 1 拆为 **1a(REQUIRED,门禁 Phase 2)** + **1b(BEST PRACTICE,并行,**不
 #### Phase 1a — REQUIRED(门禁 Phase 2 进入)
 
 ```
-0.  R0 Gate A closure(详 [`task_breakdown.md`](task_breakdown.md) §2 — Gate A 5 项,Gate A' 2 项为 1b 专用,不阻断本节;Gate B/C 见 §9)
+0.  R0 Gate A closure(详 [`task_breakdown.md`](task_breakdown.md) §2 — Gate A 5 项,Gate A' 2 项为 1b 专用,不阻断本节;R0.12 已 closed (Watchlist);R0.12.1 = Watchlist Gate-conditional(Gate A iff R0.6(e)=`full_11_sensor_rig`,SG3S 标定 readiness);Gate B/C 见 §9)
 1.  Factory intrinsics 读取(Cam-W, Cam-T)→ factory_intrinsic_archive
 2.  Factory intrinsics 验证(OpenCV ChArUco + 重投影)
        通过 → published_matrix intrinsic_source=vendor_factory
@@ -310,9 +310,9 @@ Maintenance gate 是多维评估:commit volume + open-issue 模式 + ROS distro 
 
 ## §9 R0 阻断项(Phase 1 启动前 hard prerequisites)
 
-**R0 closure 单一权威清单在 [`task_breakdown.md`](task_breakdown.md) §2**(11 项 + Gate A/B/C 分类)。本节不重复 R0 项,以免漂移。Gate 语义概述:
+**R0 closure 单一权威清单在 [`task_breakdown.md`](task_breakdown.md) §2**(11 个阻断项 + Gate A/A'/B/C 分类;外加 R0.12 = SG3S H120UA 登记 spec sweep + 部署决策记录,2026-05-15 新增并同日 closure(Watchlist);R0.12.1 = SG3S calibration readiness,2026-05-15 衍生,Watchlist Gate-conditional)。本节不重复 R0 项,以免漂移。Gate 语义概述:
 
-- **Gate A**(5 项,R0.1 / R0.2 / R0.3 / R0.6 / R0.7)阻断 **Phase 1a** execution 启动 — 因此实际阻断 Phase 2 进入。
+- **Gate A**(5 项,R0.1 / R0.2 / R0.3 / R0.6 / R0.7)阻断 **Phase 1a** execution 启动 — 因此实际阻断 Phase 2 进入。**R0.12 已 closed**(Watchlist,SG3S H120UA 登记 + 部署:`camera_left`/`camera_right` = SG3S H120UA、`camera_rear` = SG8S H120YA、前对 Cam-W/Cam-T = SG8S 未变)。**R0.12.1 = Watchlist Gate-conditional**(SG3S calibration readiness:ISP eWARP / EEPROM protocol / distortion model class / `sensor.channel` enum 扩展 / 拓扑 sweep);默认非阻断(SG3S 通道不在 Phase 1a 标定 scope,因为当前 scope = `TL_subset` = SG8S 前对);若 R0.6(e) 选 `full_11_sensor_rig` → R0.12.1 自动升 Gate A,Gate A 变 6 项,SG3S 通道 1a/1b 任务必须 R0.12.1 closed 才允许启动。详 task_breakdown §2。
 - **Gate A'**(2 项,R0.4 / R0.5)仅阻断 **Phase 1b** execution(cross-cal best-practice 路径)— 不阻断 Phase 2 进入,只让 1b 起不来,系统进 camera-only + LiDAR-only degraded mode。
 - **Gate B**(2 项,R0.8 / R0.9)阻断**首次** published_matrix 流转 — 跑标定 OK,但 atomic publisher(§12)与集成契约(`docs/integration/v0_protocol.md`)未就绪时不能发布。本文档 §12 publisher 与 §4 resolver 在 R0.8 中以最小可行版本(skeleton + fail-closed)交付。
 - **Gate C**(2 项,R0.10 / R0.11)阻断首份 R1 phase report closure — 决策规则未定稿 / 回流策略未对齐时 evidence review 没有判 pass/fail 的依据。
@@ -422,6 +422,12 @@ Step 0 (FIRST, before all others):
   - Check runs/_review/cron_heartbeat.csv exists AND age <26h → else fail closed
 
 Step 1 Schema validate (kind-conditional required fields per scope §二)
+       — includes sensor.channel enum check: must be in {Cam-W, Cam-T}
+         (locked enum until R0.12.1(d) extends to admit
+          camera_rear/camera_left/camera_right);
+       any matrix with channel outside the locked enum → fail closed
+       (R0.8 publisher MVP must enforce; documented in scope §二
+        matrix_kind sensor-ID table)
 Step 2 Anti-stereo guard (§11 schema check + AST scan)
 Step 3 Resolver freshness check (no stale consumes chain;
        querying runs/_review/session_health.csv + sync_log.csv)

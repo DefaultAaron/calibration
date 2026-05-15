@@ -4,7 +4,9 @@ Multi-sensor calibration pipeline for the autonomous-driving stack whose percept
 
 ## Sensor rig
 
-Cameras (2 per vehicle — same sensor, different lens):
+> ⚠ **Stale, 2026-05-15 update**: the "2 per vehicle" claim below describes the **Phase 1a calibration scope** (front SG8S pair), not the full per-vehicle camera count. Post-2026-05-15 deployment update: **5 cameras / vehicle** — front pair Cam-W (SG8S H120YA) + Cam-T (SG8S H60SA) **in calibration scope**, plus out-of-scope `camera_rear` (SG8S H120YA, single-wide rear), `camera_left` (SG3S H120UA), `camera_right` (SG3S H120UA). Authoritative current spec is in `CLAUDE.md` "Authoritative hardware spec" + `docs/planning/calibration_scope.md` §一 "已登记相机型号" + `docs/hardware/camera/README.md`. This README will be rewritten in the same batch sweep that closes R0.7 (LiDAR sweep) — the changes are landed in the doc tree first, README last to minimize churn.
+
+Cameras (2 in Phase 1a calibration scope; full deployment = 5 per vehicle — see banner above):
 - **Cam-W** (wide) — 森云 SG8S-AR0820C-5300-G2A (OnSemi AR0820), 3840×2160 (~8.3 MP), 2.1 µm, HDR only (no LFM), **H120 lens variant (~90° H-FOV measured from factory FX≈1906; nominal 120°)**. Main perception channel; receives the `Cam-N → Cam-W` legacy alias.
 - **Cam-T** (tele) — 森云 SG8S-AR0820C-5300-G2A (OnSemi AR0820), 3840×2160 (~8.3 MP), 2.1 µm, HDR only (no LFM), **H60 lens variant (~54° H-FOV measured from factory FX≈3780; nominal 60°)**. Far-distance channel; FOV is a strict subset of Cam-W's center cone.
 - **Factory intrinsics**: both cameras store on-board intrinsics (SG8S datasheet p.3) readable via I2C from an EEPROM at slave address `0x51` (separate from the sensor's main I2C address). Distortion model is OpenCV `CALIB_RATIONAL_MODEL` (rational radtan). Phase 1 primary path is **read-and-validate factory values**, with OSS recalibration only on validation failure. Details in `docs/planning/calibration_scope.md` §三.

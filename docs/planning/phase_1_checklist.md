@@ -85,7 +85,7 @@
 - [ ] A.4.6 PTP grandmaster 源:车上 GPS / GMSL deserializer board PTP 输出 / bench switch
 - [ ] A.4.7 日光或连续光源(AR0820 无 LFM;**禁用 PWM LED**;Stage 3 全部 + Stage 5)
 - [ ] A.4.8 远距标定段(Cam-T 5-30 m;Stage 5.T 起步,Stage 3c 远点位补充)
-- [ ] A.4.9 车型 × 2 baseline:50mm(license plate)+ 250mm(roof);**每 baseline 一套 2 相机(1 Cam-W + 1 Cam-T)**;两 baseline 合计 4 只生产相机 + 对应 LiDAR rig
+- [ ] A.4.9 车型 × 2 baseline:50mm(license plate)+ 250mm(**stale 2026-05-15: CAD 实测 cab front-low,z ≈ 1173 mm,**不是** roof**;详 `docs/hardware/vehicle_mount.md` 与 hardware_rig_state.md;R0.6/R0.7 sweep 后批量更正);**每 baseline 一套 2 相机(1 Cam-W + 1 Cam-T)**;两 baseline 合计 4 只生产相机 + 对应 LiDAR rig
 
 ### A.5 Orin on-vehicle 部署矩阵(R0.3 决定后细化)
 

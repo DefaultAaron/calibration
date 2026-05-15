@@ -2,11 +2,48 @@
 
 种子计划文档。本项目为 `../traffic-light/` 自动驾驶感知栈的多传感器标定流水线,目标是从初始静态标定打通到运动标定与维护性重标定,**全程采用成熟开源标定工具的集成与封装,不从零造轮子**。
 
-> **R2 SOP 权威范围**:同步、采集、freshness、标定档归档、cadence 规则的**唯一权威**是 [`../traffic-light/docs/data/r2_data_collection_sop.md`](../../../traffic-light/docs/data/r2_data_collection_sop.md)(下称 R2 SOP);冲突时以 R2 SOP 为准并提交修订 PR 同步本文档。**例外(2026-05-14 起,直到 SOP §2.1 修订)**:**相机识别(model / 分辨率 / 镜头变体 / LFM 存在性 / 像元)** 由本文档 §一 + `CLAUDE.md` + `docs/hardware/camera/README.md` 三处权威 —— R2 SOP §2.1 已知错误描述 Cam-W 为 SG3S-ISX031C(1920×1536 / 38°),实际生产 rig 为两只 SG8S-AR0820C(详 §一)。其他所有内容 R2 SOP 仍然为准。
+> **R2 SOP 权威范围**:同步、采集、freshness、标定档归档、cadence 规则的**唯一权威**是 [`../traffic-light/docs/data/r2_data_collection_sop.md`](../../../traffic-light/docs/data/r2_data_collection_sop.md)(下称 R2 SOP);冲突时以 R2 SOP 为准并提交修订 PR 同步本文档。**例外(2026-05-14 起,直到 SOP §2.1 修订)**:**相机识别(model / 分辨率 / 镜头变体 / LFM 存在性 / 像元)** 由本文档 §一 + `CLAUDE.md` + `docs/hardware/camera/README.md` 三处权威 —— R2 SOP §2.1 已知错误描述 Cam-W 为 SG3S-ISX031C(1920×1536 / 38°),实际生产 rig **当前部署**为两只 SG8S-AR0820C(详 §一);**SG3S 作为支持型号已 2026-05-15 重新登记**(lens H120UA),部署上 rig 与 baseline 归属由 R0.12 决定(详 §一 "已登记相机型号 (registered camera models)")。其他所有内容 R2 SOP 仍然为准。
 
 ## 一、传感器配置
 
 **权威源**:相机/LiDAR 详规以 [`docs/hardware/`](../hardware/) 下的产品手册 PDF 为准;同步、采集、freshness、归档规则以 [`../../../traffic-light/docs/data/r2_data_collection_sop.md`](../../../traffic-light/docs/data/r2_data_collection_sop.md) 为准。本节为运营摘要,**不替代源文档**。
+
+### 已登记相机型号 (registered camera models)
+
+**"登记"(registered)** = 本项目认证的支持型号(spec 已纳入本文档 + `docs/hardware/camera/README.md`);**"部署"(deployed)** = 当前生产 rig 实际占用通道的型号;**"标定 scope"(in calibration scope)** = 当前 Phase 1a / 1b 必须产 published_matrix 的通道 —— **三者是正交的状态**(已登记 ⊋ 已部署 ⊋ 标定 scope)。
+
+| 型号 | 传感器 | 分辨率 | 像元 | 曝光 / LFM | 镜头变体 | 部署状态(2026-05-15 update) | Phase 1a 标定 scope |
+|---|---|---|---|---|---|---|---|
+| 森云 **SG8S-AR0820C-5300-G2A** | OnSemi AR0820 + GW5300 ISP | 3840×2160(≈8.3 MP) @ 30 fps | 2.1 µm | HDR only(**no LFM**) | **H120YA**(实测 ~90° H,工厂 FX≈1906)+ **H60SA**(实测 ~54° H,工厂 FX≈3780) | **已部署 3 通道 / 车** — Cam-W front-wide (H120YA) + Cam-T front-tele (H60SA) + `camera_rear` single-wide rear (H120YA,与 Cam-W 同镜头) | **Cam-W + Cam-T 在 scope**(前对,用户 2026-05-15 确认);**`camera_rear` 不在 scope**(`TL_subset`,R0.6(e) `full_11_sensor_rig` 决策前) |
+| 森云 **SG3S-ISX031C-GMSL2F** | Sony ISX031C(sensor-integrated ISP,I2C 0x34) | 1920×1536(≈2.95 MP) @ 30 fps | 3.0 µm | HDR + **LFM** present | **H120UA** — 118° H / 92° V / f/2 / 3 mm / -92% max optical distortion / IP67 / AA(PDF Rev.4 page 4 实测填表) | **已部署 2 通道 / 车**(2026-05-15 用户告知)— `camera_left` (H120UA) + `camera_right` (H120UA) | **不在 scope** — gated by (a) R0.6(e) scope expansion to `full_11_sensor_rig` AND (b) R0.12.1 closure(SG3S calibration readiness;详 [`task_breakdown.md`](task_breakdown.md) §2) |
+
+**5 通道 / 车 deployment 摘要**(post-2026-05-15):
+
+| frame_id | channel 名 | 型号 + 镜头 | mount 位置(详 [`../hardware/vehicle_mount.md`](../hardware/vehicle_mount.md)) | Phase 1a scope? |
+|---|---|---|---|---|
+| `camera_front_wide_optical` | Cam-W | SG8S H120YA | 前对一只;`baseline_id ∈ {50mm, 250mm}` —— 两类车型分别有 50mm(车头牌照下)+ 250mm(cab 前下)两套前对 mount(详 [`../hardware/vehicle_mount.md`](../hardware/vehicle_mount.md) + 本节后续 "双基线" 表) | ✅ 在 scope(两 baseline 各跑一次) |
+| `camera_front_tele_optical` | Cam-T | SG8S H60SA | 前对另一只;`baseline_id ∈ {50mm, 250mm}`(同上,与 Cam-W 同 mount 组件) | ✅ 在 scope(两 baseline 各跑一次) |
+| `camera_rear_optical` | `camera_rear` | SG8S H120YA | 后单镜,CAD `(-4651.495, 0, 1017.170)` mm | ❌ 不在 scope(R0.6(e) 前) |
+| `camera_left_optical` | `camera_left` | SG3S H120UA | 左单镜(CAD 表中位置 TBD,R0.6(h) SN 映射后填入) | ❌ 不在 scope(R0.6(e) + R0.12.1 前) |
+| `camera_right_optical` | `camera_right` | SG3S H120UA | 右单镜(CAD 表中位置 TBD,R0.6(h) SN 映射后填入) | ❌ 不在 scope(R0.6(e) + R0.12.1 前) |
+
+**R0.12 closure 状态(2026-05-15)**:R0.12 = Watchlist 项(`task_breakdown.md` §2 R0.12 行),覆盖 (a) PDF basic spec sweep + (b) 部署决策记录。两个子项现都已 closure(详 [`docs/hardware/camera/README.md`](../hardware/camera/README.md) "R0.12 closure status")。**R0.12 关闭后衍生出 R0.12.1**(SG3S calibration readiness):
+
+- R0.12.1 默认 = Watchlist(non-blocking),因为 Phase 1a 标定 scope = SG8S 前对,SG3S 通道不参与。
+- 若 R0.6(e) 决定扩展到 `full_11_sensor_rig`(标定 scope 含 SG3S `camera_left` / `camera_right`)→ R0.12.1 升级为 Gate A,必须 closure 后 SG3S 才进 1a / 1b。
+- R0.12.1 sub-items 详 task_breakdown §2 R0.12.1 行 + camera/README.md §"R0.12.1":(a) ISP eWARP-in-flight 状态(SG3S ISP = ISX031 sensor-integrated,**不**用 GW5300,需独立验证);(b) EEPROM factory intrinsic protocol(SG8S `0x51` 不可假设搬用;PDF page 2 硬件配置表只列 ISP 0x34 + Serializer 0x80,**未列 EEPROM**);(c) distortion model class(SG3S 工厂内参格式 / 模型类是否仍 OpenCV `CALIB_RATIONAL_MODEL`);(d) schema channel enum 扩展(详下);(e) 同步 sweep CLAUDE.md / 本节 / hardware_rig_state / frame tree / mount survey。
+
+**对 published_matrix schema 的影响(R0.12.1 closure 前的硬约束)**:
+
+- **`sensor.channel` 枚举尚未扩展** —— §二 published_matrix schema 当前仅承认 `sensor.channel ∈ {Cam-W, Cam-T}`(详 §二 `matrix_kind: intrinsic` 必填表);新增 `camera_rear` / `camera_left` / `camera_right` 三个枚举值是 R0.12.1 sub-item (d) 的产物。**该枚举扩展未发生前**,publisher MVP(R0.8 —— 尚未实现;详 `task_breakdown.md` §2 R0.8 + `workflow_v1.md` §12 Step 1)**必须 enforce** 拒发布任何 `sensor.channel` 不在 {Cam-W, Cam-T} 的矩阵 —— R0.8 publisher MVP 的 schema validator 在 publish gate 上必须 fail-closed 此 enum 校验。
+- **SG3S 不可出现在 published_matrix** —— 由于 SG3S 通道(`camera_left` / `camera_right`)对应的 channel 枚举值尚未在 schema 中放行,任何 `lens_variant: H120UA` 或对应 `serial` 的 SG3S 内参 / 外参矩阵将被 publisher 拒绝;这条约束是 schema 强制(不是文档规约),由 publisher MVP 校验,不依赖人工 review。
+- **SG8S `camera_rear` 同样受阻** —— `camera_rear` 枚举值也未在 schema 中,所以即便 SG8S H120YA 内参 / 外参在技术上可标定(同 SG8S 工厂内参流程),`camera_rear` 矩阵在 R0.12.1(d) closure 前 publisher MVP 同样拒发布。R0.12.1 因此同时门控两类后/侧相机 publishing(SG8S 后相机 + SG3S 侧相机)。
+
+**Distortion model 锁定的边界**:OpenCV `CALIB_RATIONAL_MODEL`(12-param rational radtan)是 **SG8S 锁定**(R0.1 closure);**SG3S 的模型类未验证**,R0.12.1(c) closure 前不假设与 SG8S 一致。`camera_rear` 因为是 SG8S H120YA,延用 SG8S 模型类。
+
+**Factory intrinsic protocol 锁定的边界**:I2C `0x51` + 2-byte addr + sequential-read 是 **SG8S 锁定**(R0.2 partial closure);**SG3S 的 EEPROM 协议未验证**,R0.12.1(b) closure 前不假设协议搬用。`camera_rear` 因为是 SG8S H120YA,延用 SG8S 协议。
+
+**LFM 规则相机型号条件化**(详 [`docs/hardware/camera/README.md`](../hardware/camera/README.md) "LFM implication"):SG8S 全无 LFM(本节后续 "LFM 影响范围" 仍是 SG8S 三通道 / Cam-W / Cam-T / `camera_rear` 的硬约束);SG3S 含 LFM,但**LFM 不自动放行 PWM 调制光源** —— 调制光源对 SG3S 仅在专项 pilot validation(PWM 频率 / 占空比 / 曝光窗口对角点稳定性 + 曝光一致性的实测)通过后才允许;pilot validation 未做之前,SG3S 与 SG8S 同样按 no-PWM 处理。Mixed-session(含任一 SG8S 通道 + 任一 SG3S 通道)永远遵循 SG8S no-PWM 规则。
 
 ### 同型号 + 异镜头双相机(必须分别标定,**禁止**作为 stereo 测距对)
 
@@ -220,7 +257,7 @@ provenance:         {calibration_repo_commit, vendored_tool_commit | factory_doc
 **`provenance.isp_output_domain` 必填规则**(R0.2(a) closure 产物):
 - 仅在 `matrix_kind ∈ {intrinsic, cam_cam_projection_extrinsic, cam_to_lidar}`(任何依赖相机 YUV 像素域的矩阵)时**必填**。
 - 取值 `raw_distorted | isp_dewarped`,与 `runs/intrinsic/<run_id>/isp_domain.txt` 一致。
-- Publisher(`workflow_v1.md` §12 Step 1)在 schema validate 阶段拒绝任一图像域 matrix 缺该字段或取值非枚举的发布;publisher 也拒绝同一相机 / session 内 `isp_output_domain` 不一致的 chain(防止 raw 域内参与 dewarped 域 extrinsic 混用)。
+- Publisher MVP(R0.8 —— 尚未实现;详 `task_breakdown.md` §2 R0.8 + `workflow_v1.md` §12 Step 1)**必须 enforce** schema validate:任一图像域 matrix 缺该字段或取值非枚举的发布,以及同一相机 / session 内 `isp_output_domain` 不一致的 chain(防止 raw 域内参与 dewarped 域 extrinsic 混用),publisher 都必须 fail-closed 拒绝。R0.8 实现前,任何 published_matrix 的 `provenance.isp_output_domain` 校验都是 R0.8 deliverable 的硬约束,不是已存在的行为。
 - 其他 `matrix_kind`(`lidar_to_lidar`, `time_offset`)不要求该字段。
 
 `matrix_kind = intrinsic` 时,**两条来源分支**:
@@ -236,8 +273,8 @@ provenance:         {calibration_repo_commit, vendored_tool_commit | factory_doc
 
 | kind | 必填的设备 ID | 备注 |
 |---|---|---|
-| `intrinsic` | **正好一个** sensor_id —— `sensor: {channel: Cam-W \| Cam-T, serial}` | 不要求其他通道或 LiDAR 字段 |
-| `cam_cam_projection_extrinsic` | `camera_w: {serial}`, `camera_t: {serial}`, `usage_contract: projection_only`, `forbidden_downstream: [disparity_computation, depth_from_stereo, rectified_pair_baseline]`, `translation_serializable: false` | 不要求 lidar_id;**禁** `cam_to_cam` 通用 kind(anti-stereo 契约,详 [`workflow_v1.md`](workflow_v1.md) §11);schema validator 缺 `usage_contract` → 拒发布 |
+| `intrinsic` | **正好一个** sensor_id —— `sensor: {channel: Cam-W \| Cam-T, serial}` | 不要求其他通道或 LiDAR 字段。**`sensor.channel` 枚举锁定在 `{Cam-W, Cam-T}` —— 不含 `camera_rear` / `camera_left` / `camera_right`**(2026-05-15 deployment 引入但 schema 未扩展)。**Publisher MVP(R0.8)必须 enforce 此枚举校验**(`workflow_v1.md` §12 Step 1 已显式列出 `sensor.channel` enum check 子项):任何 `sensor.channel` 不在锁定集合的矩阵 — 即便是 SG8S 后相机(`camera_rear` H120YA,内参 / 协议 / 模型类与 Cam-W 一致)— 都不可发布,直到 R0.12.1(d) closure 把 enum 扩展为 `{Cam-W, Cam-T, camera_rear, camera_left, camera_right}` 并同步更新 publisher validator + smoke test。详 R0.12.1 sub-item (d)。|
+| `cam_cam_projection_extrinsic` | `camera_w: {serial}`, `camera_t: {serial}`, `usage_contract: projection_only`, `forbidden_downstream: [disparity_computation, depth_from_stereo, rectified_pair_baseline]`, `translation_serializable: false` | 不要求 lidar_id;**禁** `cam_to_cam` 通用 kind(anti-stereo 契约,详 [`workflow_v1.md`](workflow_v1.md) §11);schema validator 缺 `usage_contract` → 拒发布。**Anti-stereo + projection-only 规则扩展到所有相机对**(Cam-W ↔ `camera_rear`,`camera_left` ↔ `camera_right`,SG8S × SG3S 跨型号对),不限于当前 Cam-W ↔ Cam-T —— 任何未来相机对 extrinsic 都是 projection-only,不可作为 stereo ranging 路径。新增相机对 kind 需先扩展 schema(R0.12.1(d) + 新对的 `camera_*: {serial}` 必填字段定义),然后 publisher 才允许发布。 |
 | `cam_to_lidar` | `camera: {channel, frame_id, serial}`, `lidar: {frame_id: main_lidar, sensor_family: M1P \| pending, serial}`, **`transform_direction: T_cam_from_lidar`(枚举固定值;math 方向)**, **`tf_parent_frame: main_lidar`(TF 树父帧,固定)**, **`tf_child_frame: <camera._optical frame_id>`(REP-103)**, **`matrix: {key: T_cam_from_lidar, value: <4×4>}`** | **本 kind 仅描述 Cam ↔ `main_lidar`(M1P)直接标定的矩阵**;Cam ↔ `sub_lidar_*` 不发布独立 matrix,运行时由 TF tree 组合 `cam_to_lidar(cam, main_lidar)` + `lidar_to_lidar(main_lidar, sub_lidar_*)` 派生(详 [`task_breakdown.md`](task_breakdown.md) §4 1b.X.SubLidar,只产 closure_report 不产新矩阵)。**TF 字段 vs math 字段分离**(2026-05-15 codex 审查引入):`tf_parent_frame` / `tf_child_frame` 描述 TF 树拓扑(broadcaster 在车端就按此方向广播 `T_main_lidar ← cam_optical`);`transform_direction` + matrix 主键名描述 published_matrix 持有的 math 方向(优化口径 `T_cam←lidar`,详 [`workflow_v1.md`](workflow_v1.md) §1 †);二者刚体可逆,broadcaster 发布到 TF 时取逆,published_matrix 只存优化口径单份避免双向漂移。`sensor_family` 独立字段,R0.7 confirm 前可为 `pending`(M1P 本期已确认 `M1P`,基本不会 pending);带 `pending` 的矩阵只能 dry-run,不可发布生产。Publisher(§12 Step 1)拒发布以下任一:`transform_direction ≠ T_cam_from_lidar`、`tf_parent_frame ≠ main_lidar`、`lidar.frame_id ≠ main_lidar`、matrix key 名不匹配、`sensor_family=pending` 进生产路径 |
 | `lidar_to_lidar` | `lidar_a: {...}`, `lidar_b: {...}` | 两个 LiDAR 都填 |
 | `time_offset` | 参与同步的传感器 ID 列表 | offset 单位 ns;参考通道明确标 |
@@ -353,7 +390,7 @@ R0 必须先与 traffic-light 侧的 `inference/` 维护者(本人)对齐这两�
 
 ## 六、Round 0 待解决问题(进入 R1 之前必须 closure)
 
-**R0 closure 清单 single source of truth 在 [`task_breakdown.md`](task_breakdown.md) §2**(11 项 + Gate A/B/C 分类)。本节不再列具体阻断项以避免漂移 —— 任何 R0 项的增减、状态变更都改 task_breakdown 那一张表,**不在本文复制**。
+**R0 closure 清单 single source of truth 在 [`task_breakdown.md`](task_breakdown.md) §2**(11 个阻断项 + Gate A/A'/B/C 分类;**外加 R0.12 = SG3S 登记 spec sweep + 部署决策记录,2026-05-15 新增并同日 closure(Watchlist);R0.12.1 = SG3S calibration readiness,2026-05-15 由 R0.12(b) ≠ catalog-only 衍生,Watchlist Gate-conditional**)。本节不再列具体阻断项以避免漂移 —— 任何 R0 项的增减、状态变更都改 task_breakdown 那一张表,**不在本文复制**。
 
 本节仅记**与本 scope 文档强相关**的两类语义提示:
 

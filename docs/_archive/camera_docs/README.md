@@ -1,7 +1,9 @@
 # Archived camera docs
 
-Camera PDFs that no longer apply to the production rig. Kept for historical context only; **do not** treat anything below as authoritative.
+Camera PDFs previously archived as not applying to the production rig. Kept for historical context only.
 
-| File | Reason for archival |
-|---|---|
-| `SG3S-ISX031C-GMSL2F-Hxxx_cn_NOT-USED-IN-RIG.pdf` | Documents the Senyun SG3S-ISX031C-GMSL2F (Sony ISX031, 2.95 MP, 1920×1536, 3.0 µm, HDR+LFM). The R2 SOP §2.1 (legacy) listed Cam-W as this model, but the production rig instead has **two SG8S-AR0820C-5300-G2A cameras** distinguished only by lens variant (H120 wide / H60 tele). Archived 2026-05-14. Current authoritative camera doc: `../../hardware/camera/SG8S-AR0820C-5300-G2A-Hxxx_cn.pdf` |
+> **2026-05-15 update**: The SG3S PDF has been **un-archived** (moved back to `../../hardware/camera/SG3S-ISX031C-GMSL2F-Hxxx_cn.pdf`). SG3S-ISX031C-GMSL2F (lens variant H120UA) is now **deployed** on the rig on `camera_left` + `camera_right` per user 2026-05-15; the same deployment update set `camera_rear` = SG8S-AR0820C-5300-G2A-H120YA (same lens variant as Cam-W front). R0.12 (SG3S registration + deployment decision recording) **closed 2026-05-15** as a Watchlist item; calibration readiness for SG3S is now tracked by R0.12.1 (Watchlist, Gate-conditional on R0.6(e) scope expansion to `full_11_sensor_rig`). See `../../hardware/camera/README.md` + `../../planning/calibration_scope.md` §一 for the authoritative current spec.
+
+| File | Status | History |
+|---|---|---|
+| `SG3S-ISX031C-GMSL2F-Hxxx_cn_NOT-USED-IN-RIG.pdf` | **Un-archived 2026-05-15** — moved to `../../hardware/camera/SG3S-ISX031C-GMSL2F-Hxxx_cn.pdf` (file removed from this directory) | Archived 2026-05-14 (rationale at the time: R2 SOP §2.1 mislabeled Cam-W as SG3S; production rig was confirmed SG8S × 2 front pair). Un-archived 2026-05-15 when SG3S H120UA was registered **and deployed** on `camera_left` / `camera_right`. See `../../hardware/camera/README.md` for current authoritative coverage. |
