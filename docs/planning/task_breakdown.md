@@ -106,7 +106,7 @@ LiDAR 厂家通常出厂校准 intrinsics(beam angle / timing / intensity);本�
 
 | 子任务 | 工具 | 产出 | 通过判据 |
 |---|---|---|---|
-| 1a.L.0 — `main_lidar` 自检 + 时序基线(永远必要) | `rs_lidar_sdk` raw frame 抽样 + 时间戳校核 | `runs/lidar_to_lidar/main_lidar_<run_id>/self_check.json` | M1P 持续 10 Hz;PTP 与 1a.T 一致;无 dropped scan |
+| 1a.L.0 — `main_lidar` 自检 + 时序基线(永远必要) | `rslidar_sdk` raw frame 抽样 + 时间戳校核 | `runs/lidar_to_lidar/main_lidar_<run_id>/self_check.json` | M1P 持续 10 Hz;PTP 与 1a.T 一致;无 dropped scan |
 | 1a.L.1 — `main_lidar ↔ sub_lidar_front_left_up` 注册(仅 `full_11_sensor_rig`) | `small_gicp` GICP/VGICP plane-rich 多车位;`sensor_family` 待 R0.7 确认 | `matrix_kind: lidar_to_lidar` published(`lidar_a.frame_id: main_lidar`, `lidar_b.frame_id: sub_lidar_front_left_up`) | ICP fitness > threshold(R0 实测定);round-trip 残差 P95 < 2 cm |
 | 1a.L.2 — `main_lidar ↔ sub_lidar_front_right_up` 注册(仅 `full_11_sensor_rig`) | 同上 | 同上 | 同上 |
 | 1a.L.3 — `main_lidar ↔ sub_lidar_front_left_down` 注册(仅 `full_11_sensor_rig`) | 同上 | 同上 | 同上 |
