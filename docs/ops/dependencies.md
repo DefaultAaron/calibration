@@ -126,7 +126,7 @@ Clone 到顶层(`<calibration-repo>/<dir>/`),gitignored。每个 clone 必须 pi
 
 ## §3 ROS / 系统级工具链
 
-- [x] **ROS 2 发行版 = Humble(Ubuntu 22.04)** —— **R0.3 closed(2026-05-15,用户锁定 distro)**。项目全局 distro。落地:bench DVLC 容器 = `koide3/gtsam_docker:humble`(`linux/amd64` 仿真,详 `docker_setup.md` §0);bench Kalibr 容器 = ROS 1 Noetic(Kalibr 未迁 ROS 2,与本决策解耦);Orin 车端 native = ROS 2 Humble(需 JetPack 6 / L4T r36 提供 Ubuntu 22.04 —— A.5.1 待确认项)。apriltag_ros、Autoware 标定工具均以 Humble 为目标 distro。容器运行时 = OrbStack(详 `docker_setup.md` §0)。**非 R0.3 的后续工作**:Orin Phase 2/3 部署矩阵 detail = deferred(Phase 1 closure 后写 `orin_deployment.md`);DVLC bench Docker OrbStack 仿真首次实测 perf = Gate A'(下方 §7 Gate A' "DVLC bench 构建通过" 项),不阻断 Phase 1a。
+- [x] **ROS 2 发行版 = Humble(Ubuntu 22.04)** —— **R0.3 closed(2026-05-15,用户锁定 distro)**。项目全局 distro。落地:bench DVLC 容器 = `koide3/gtsam_docker:humble`(`linux/amd64` 仿真,详 `docker_setup.md` §0);bench Kalibr 容器 = ROS 1 Noetic(Kalibr 未迁 ROS 2,与本决策解耦;Kalibr base `osrf/ros:noetic-desktop-full` 亦仅 `linux/amd64`,Apple Silicon 走 amd64 仿真,详 `docker_setup.md` §0);Orin 车端 native = ROS 2 Humble(需 JetPack 6 / L4T r36 提供 Ubuntu 22.04 —— A.5.1 待确认项)。apriltag_ros、Autoware 标定工具均以 Humble 为目标 distro。容器运行时 = OrbStack(详 `docker_setup.md` §0)。**非 R0.3 的后续工作**:Orin Phase 2/3 部署矩阵 detail = deferred(Phase 1 closure 后写 `orin_deployment.md`);DVLC bench Docker OrbStack 仿真首次实测 perf = Gate A'(下方 §7 Gate A' "DVLC bench 构建通过" 项),不阻断 Phase 1a。
 
   ```bash
   # R0.3 closed —— distro = ROS 2 Humble。bench 在 Docker 容器内提供

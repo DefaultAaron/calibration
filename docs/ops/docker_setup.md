@@ -40,18 +40,24 @@ References: [`dependencies.md`](dependencies.md) §2.1(主栈 license + deployme
 
 | 我们的镜像 | 上游 base | 类型 | ARM64 兼容性 |
 |---|---|---|---|
-| `kalibr:*` | `osrf/ros:noetic-desktop-full` | Docker Hub 官方 multi-arch(amd64 + arm64) | ✓ 原生 |
+| `kalibr:*` | `osrf/ros:noetic-desktop-full`(OSRF 维护)| 单平台 manifest(非 multi-arch index)| ❌ **仅 `linux/amd64`** —— 2026-05-15 实测核验(见下);Apple Silicon 同走 Rosetta/QEMU amd64 仿真,§3 所有 Kalibr `docker build` / `docker run` 已加 `--platform linux/amd64` 显式声明 |
 | `dvlc:humble-*` | `koide3/gtsam_docker:humble`(上游作者维护)| 第三方;非 Docker 官方 | ❌ **仅 `linux/amd64`** —— 2026-05-15 实测核验(见下);Apple Silicon **必须**走 Rosetta/QEMU 模拟,本 runbook 所有 DVLC `docker build` / `docker run` 都已加 `--platform linux/amd64` 显式声明 |
 
-**ARM64 manifest 核验结果(2026-05-15,Apple Silicon bench)**:
+**ARM64 manifest 核验结果(2026-05-15,Apple Silicon bench)** —— 两个 base image 都核验:
 
 ```bash
+# DVLC base
 $ docker buildx imagetools inspect koide3/gtsam_docker:humble | grep -i 'platform'
   Platform:    linux/amd64
   Platform:    unknown/unknown    # attestation/SBOM blob — 不是可执行 arch
+
+# Kalibr base
+$ docker buildx imagetools inspect osrf/ros:noetic-desktop-full
+  MediaType: application/vnd.docker.distribution.manifest.v2+json   # 单平台 manifest,非 manifest list
+  # config.architecture = amd64 —— 无 manifest list / 无 arm64 变体
 ```
 
-只有 `linux/amd64` —— `unknown/unknown` 是 OCI attestation(SBOM 签名)blob,不可作为运行平台。**结论**:`koide3/gtsam_docker:humble` 在 Apple Silicon 上不能原生运行;容器运行时会通过 amd64 仿真层执行。仿真层是 Rosetta(M-series 上较快)还是纯 QEMU(完整但慢),取决于运行时:
+两个 base image **都只有 `linux/amd64`**:`koide3/gtsam_docker:humble` 的 `unknown/unknown` 是 OCI attestation(SBOM 签名)blob,不可作为运行平台;`osrf/ros:noetic-desktop-full` 是单平台 `manifest.v2`(不是 multi-arch manifest list),config 自报 `amd64`。**结论**:Kalibr 与 DVLC 的 base image 在 Apple Silicon 上**都**不能原生运行;容器运行时会通过 amd64 仿真层执行。仿真层是 Rosetta(M-series 上较快)还是纯 QEMU(完整但慢),取决于运行时:
 
 - **OrbStack(本项目选定)**:Rosetta x86_64 仿真**默认开启**,无需任何设置 —— 这是选 OrbStack 的原因之一(详 "容器运行时选择" 表)。
 - **Docker Desktop**:Rosetta 需手动开启 —— **"Use Rosetta for x86_64/amd64 emulation on Apple Silicon" 设置**(Docker Desktop ≥ 4.16 提供该选项,默认关闭,需用户主动启用);未启用则 fallback 到纯 QEMU。该设置在 Docker Desktop UI 中的位置随版本变化(常见于 Settings → General 或 Features in development),按当前版本搜索 "Rosetta" 字样定位。
@@ -67,7 +73,9 @@ $ docker buildx imagetools inspect koide3/gtsam_docker:humble | grep -i 'platfor
   - **Runtime mitigation**(才能解决 BA 慢)—— (ii) 把 DVLC 整套 deferred 到一台 amd64 Linux / Intel macOS bench 上跑(需重新 wire 数据流;`runs/dvlc/` 路径要镜像同步;XQuartz 与 GUI 操作迁移到该 bench);(iii) fork `gtsam_docker` 加 ARM64 multi-arch 支持 —— 这在 CLAUDE.md vendoring 边界中属"build glue + dependency pin 类的可接受修改"(只涉及 Dockerfile + base FROM,不替换核心算法 / 不改默认超参 / 不删 upstream license),但**实务成本不低**:需 license 检查、上游 GTSAM/Ceres 在 ARM64 下的二次测试、长期维护负担,需要 vetter 重新评估再启动。
 - **不要做**的事:不要试图通过 `--platform linux/arm64` 拉镜像 —— 该 manifest 不存在,会直接 pull fail;也不要在 Dockerfile 里改 `FROM` 指向其他 base —— 那会绕开 koide3 的 GTSAM 预编译,把构建成本拖到 1+ 小时,且偏离 vendoring 边界。
 
-**R0 关系**:R0.3(ROS distro + bench vs on-vehicle deployment split)本身 = **closed**(distro = Humble;Phase 1 标定计算全在 bench;详 [`../planning/task_breakdown.md`](../planning/task_breakdown.md) §2 R0.3 状态行)。本节锁定的 DVLC amd64 仿真路径是**策略已记录(strategy recorded),经验性 closure 仍待**首次 §4.1 build + §4.2 smoke + §4.3 BA 在 OrbStack 上跑通;该 DVLC bench Docker readiness 属 **Gate A'**(DVLC 是 Phase 1b cross-check + Phase 3,不阻断 Phase 1a),tracked by `dependencies.md` §7 Gate A' "DVLC bench 构建通过" 项 + 本 runbook §8 checklist。
+**Kalibr base 同为 amd64-only —— 处理与影响**:`osrf/ros:noetic-desktop-full` 也只有 `linux/amd64`(见上核验),Apple Silicon 上 Kalibr 镜像同样走 amd64 仿真。§3 所有 Kalibr `docker build` / `docker run` 已加 `--platform linux/amd64`(与 DVLC 同一显式声明原则:消除 `docker build` 的 `InvalidBaseImagePlatform` 告警 + 镜像平台确定)。**与 DVLC 的区别**:(1) Kalibr 是 Phase 1a / Gate A,DVLC 是 Phase 1b / Gate A';(2) Kalibr 负载轻 —— multi-cam BA 只拟合少量相机 + AprilGrid 角点,远小于 DVLC 的 GTSAM 稠密点云 BA,仿真开销绝对值小;(3) 构建一次性(native 预计 15-25 min → 仿真下预计 30-60 min,planning estimate,首次构建后回填)。**Kalibr 仿真不威胁 R0.3 / Gate A**:构建 + smoke test 在仿真下跑通即 closure,无单独 perf-baseline 关卡(不同于 DVLC §4.3);若首次构建 wall-clock 远超预期,与 DVLC perf 一并记入 `runs/_review/codex-cycle-2026-05-15-arm64-amd64-emulation/perf_baseline.md`。ROS Noetic 已 EOL(2025-05),`osrf/ros:noetic-desktop-full` 几乎不会再出 arm64 manifest —— 固定 `--platform linux/amd64` 不会 mask 未来 native 路径。
+
+**R0 关系**:R0.3(ROS distro + bench vs on-vehicle deployment split)本身 = **closed**(distro = Humble;Phase 1 标定计算全在 bench;详 [`../planning/task_breakdown.md`](../planning/task_breakdown.md) §2 R0.3 状态行)。Kalibr base 为 amd64-only **不改变** R0.3 closure —— Kalibr 仿真路径可构建可运行,属 Gate A 范围内、Phase 1a 无遗留阻断。本节锁定的 DVLC amd64 仿真路径是**策略已记录(strategy recorded),经验性 closure 仍待**首次 §4.1 build + §4.2 smoke + §4.3 BA 在 OrbStack 上跑通;该 DVLC bench Docker readiness 属 **Gate A'**(DVLC 是 Phase 1b cross-check + Phase 3,不阻断 Phase 1a),tracked by `dependencies.md` §7 Gate A' "DVLC bench 构建通过" 项 + 本 runbook §8 checklist。
 
 ```bash
 # 工作目录假设(下文所有命令默认在此运行)
@@ -138,6 +146,8 @@ xhost | grep -i 'LOCAL:on' || xhost +localhost
 
 **Base**: `osrf/ros:noetic-desktop-full` (Ubuntu 20.04 + ROS 1 Noetic) —— Kalibr upstream 没有迁移到 ROS 2,**容器永远是 ROS 1**;这与 R0.3(ROS 2 distro 决策)解耦。
 
+**ARM64**:`osrf/ros:noetic-desktop-full` 只有 `linux/amd64` manifest(详 §0 核验),**不是** multi-arch。Apple Silicon 上 §3.1 / §3.2 / §3.3 所有 `docker build` / `docker run` 已加 `--platform linux/amd64` —— **不要删**;不加该 flag 时 `docker build` 会报 `InvalidBaseImagePlatform`(base amd64 vs host arm64;非致命,但镜像平台不确定),加上后告警消除、平台确定。Intel macOS / Linux x86 上加该 flag 行为等价(本就是 amd64)。
+
 **Entrypoint 警告**(影响所有 `docker run` 用法):`Dockerfile_ros1_20_04` 用的是 **shell-form ENTRYPOINT**(`ENTRYPOINT export KALIBR_MANUAL_FOCAL_LENGTH_INIT=1 && ...`)。shell-form 会把 `docker run <image> <args>` 中的 `<args>` 静默丢弃(只跑 entrypoint 那行 shell)。**正确做法**:每次 `docker run` 都加 `--entrypoint /bin/bash` 显式覆写;否则容器会跑完默认入口直接退出,而不会执行你想要的命令。
 
 ### §3.1 构建
@@ -145,6 +155,7 @@ xhost | grep -i 'LOCAL:on' || xhost +localhost
 ```bash
 # 用上游 Dockerfile_ros1_20_04 构建。Build context = kalibr/。
 docker build \
+  --platform linux/amd64 \
   -t kalibr:ros1-noetic-2026-05-15 \
   -f kalibr/Dockerfile_ros1_20_04 \
   kalibr/
@@ -153,7 +164,9 @@ docker build \
 docker tag kalibr:ros1-noetic-2026-05-15 kalibr:latest
 ```
 
-预计耗时:**15-25 分钟**(取决于网络与本机 CPU)。
+预计耗时:native amd64 **15-25 分钟**;Apple Silicon amd64 仿真预计 **30-60 分钟**(planning estimate,首次构建后回填)。
+
+**构建告警**:加了 `--platform linux/amd64` 后,`docker build` **预期输出 2 条** warning,均非致命、不阻断,且都来自 Kalibr **上游 `Dockerfile_ros1_20_04`** 的写法 —— (1) `JSONArgsRecommended`(ENTRYPOINT 用 shell-form)+ (2) `LegacyKeyValueFormat`(ENV 用 legacy `key value` 格式):属 vendoring 边界外,**不修改上游 Dockerfile**(CLAUDE.md vendoring policy:可接受改动不含 upstream Dockerfile 风格清理),忽略即可。shell-form ENTRYPOINT 的实际运行影响已由 §3 顶部 entrypoint 警告处理(每次 `docker run` 加 `--entrypoint /bin/bash`)。**第 3 条 `InvalidBaseImagePlatform`** 只在**漏加** `--platform linux/amd64` 时出现(base amd64 vs host arm64);加了 flag 就**不会**出现 —— 若你仍看到它,说明 flag 没加上,补上重跑。
 
 ### §3.2 Smoke test
 
@@ -161,14 +174,14 @@ docker tag kalibr:ros1-noetic-2026-05-15 kalibr:latest
 
 ```bash
 # 验证 kalibr 命令在 PATH 中可见
-docker run --rm --entrypoint /bin/bash kalibr:latest -lc "
+docker run --rm --platform linux/amd64 --entrypoint /bin/bash kalibr:latest -lc "
   source /opt/ros/noetic/setup.bash &&
   source /catkin_ws/devel/setup.bash &&
   which kalibr_calibrate_cameras
 "
 
 # 验证可以打印 help(确认 Python + Boost + sm/aslam 链路完整)
-docker run --rm --entrypoint /bin/bash kalibr:latest -lc "
+docker run --rm --platform linux/amd64 --entrypoint /bin/bash kalibr:latest -lc "
   source /opt/ros/noetic/setup.bash &&
   source /catkin_ws/devel/setup.bash &&
   rosrun kalibr kalibr_calibrate_cameras --help | head -30
@@ -190,6 +203,7 @@ docker run --rm --entrypoint /bin/bash kalibr:latest -lc "
 ```bash
 # 骨架(占位路径在 capture SOP 完成后替换):
 docker run -it --rm \
+  --platform linux/amd64 \
   --entrypoint /bin/bash \
   -v "$(pwd)/data:/data:ro" \
   -v "$(pwd)/runs:/runs" \
@@ -419,10 +433,10 @@ docker run -it --rm --platform linux/amd64 \
    ```
 
    **`image_platform` + `host_platform` 字段的语义(谨慎区分)**:
-   - `image_platform`(原 `built_platform`)来自 `docker image inspect --format '{{.Os}}/{{.Architecture}}'`,反映**镜像 manifest 自报的目标平台**。对 DVLC 在 Apple Silicon 上,因为 `--platform linux/amd64` 强制,这一定是 `linux/amd64`。
+   - `image_platform`(原 `built_platform`)来自 `docker image inspect --format '{{.Os}}/{{.Architecture}}'`,反映**镜像 manifest 自报的目标平台**。对 Kalibr 与 DVLC 在 Apple Silicon 上,因为 §3/§4 命令都加了 `--platform linux/amd64` 强制,这一定是 `linux/amd64`。
    - `host_platform`(原 `host_arch`,归一化后)来自 `uname -m` 经 case 映射(`x86_64` → `linux/amd64`;`arm64`/`aarch64` → `linux/arm64`),反映**宿主真实平台 manifest 风格字符串**。
    - **两者不一致(`image_platform ≠ host_platform`)**意味着"镜像与宿主平台不一致,**该镜像在该宿主上运行时会经过 Rosetta/QEMU 仿真**";它并不证明本次 `docker build` 本身经过了仿真(build 阶段也可能是从 amd64 registry pull base 再 amd64 layer 编译,本身就是 amd64-native 行为,只是 base image 也是 amd64),也不证明任一未来 `docker run` 一定经过仿真(只是默认会)。如果需要 *run-level* 证据(本次 BA 确实跑在仿真上),应在 BA 包装脚本里独立 log(R0.8 publisher MVP / 标定 wrapper 落地后实现)。
-   - **不一致是 Apple Silicon DVLC 路径下的正常预期**(Apple Silicon `linux/arm64` host + DVLC image `linux/amd64`),不视为告警;**一致**(例如 Linux x86 / Intel macOS 上 both = `linux/amd64`)代表 native 路径,无仿真开销。Audit log 的用途是事后追溯环境上下文,**不**作为"emulation triggered = yes/no"的二态标签。
+   - **不一致是 Apple Silicon 上 Kalibr / DVLC 两个镜像的正常预期**(Apple Silicon `linux/arm64` host + image `linux/amd64`),不视为告警;**一致**(例如 Linux x86 / Intel macOS 上 both = `linux/amd64`)代表 native 路径,无仿真开销。Audit log 的用途是事后追溯环境上下文,**不**作为"emulation triggered = yes/no"的二态标签。
 
 3. **同步更新 `THIRD_PARTY_LICENSES.md`**(待创建)中 Kalibr / DVLC 条目的 commit hash 字段。`THIRD_PARTY_LICENSES.md` 每条目最小 schema(在该文件创建时一并采用):
 
@@ -448,6 +462,7 @@ docker run -it --rm --platform linux/amd64 \
 | `docker build` 在 `apt-get install` 阶段挂死 | 网络;在中国大陆需配 registry mirror(Docker Desktop:`~/.docker/daemon.json` 加 `"registry-mirrors": [...]` 后重启;OrbStack:在 OrbStack 设置的 Docker engine config 里加同样的 `registry-mirrors` 键)。 |
 | `docker run kalibr:latest ...` 容器立刻退出、命令不执行 | Kalibr Dockerfile 是 shell-form ENTRYPOINT,会吞掉 `<args>`。**必加** `--entrypoint /bin/bash`(详 §3 顶部 entrypoint 警告)。 |
 | Kalibr `rosrun` 报 `command not found`(已经加了 `--entrypoint`) | source 顺序错;**必须** `source /opt/ros/noetic/setup.bash` **再** `source /catkin_ws/devel/setup.bash`,顺序不能颠倒。 |
+| Kalibr `docker build` 报 `InvalidBaseImagePlatform: ... pulled with platform "linux/amd64", expected "linux/arm64"` | base image 只有 amd64、host 是 arm64。§3.1 build 命令加 `--platform linux/amd64` 后该告警**应消除**;若仍出现说明 flag 没加上。同批次另两条告警(`JSONArgsRecommended` ENTRYPOINT shell-form / `LegacyKeyValueFormat` ENV)来自 Kalibr 上游 Dockerfile,非本项目可改 —— 忽略。详 §3.1 "构建告警"。 |
 | DVLC `ros2 run` 找不到 package | 容器内未 `source /root/ros2_ws/install/setup.bash`;或镜像构建中 colcon build 失败(回看 `docker build` 末尾输出)。 |
 | GUI 启不来,X11 报 `cannot open display` | (1) XQuartz 未运行;(2) 未跑 `xhost +localhost`;(3) `DISPLAY=host.docker.internal:0` 没传入 `-e`。三项缺一不可。 |
 | volume mount 内容 "看不见" | **Docker Desktop**:Settings → Resources → File Sharing 需包含 `/Users/aaron/Documents`(默认包含,改过路径需手动加)。**OrbStack**:默认共享整个 macOS 文件系统,通常不会触发本问题;若仍看不见,核验 `docker run -v` 路径拼写与宿主绝对路径一致。 |
@@ -466,11 +481,11 @@ docker run -it --rm --platform linux/amd64 \
 
 - [ ] §0 容器运行时安装就绪(OrbStack 本项目选定;Docker Desktop 备选)—— `docker version` 同时返回 `Client` + `Server`
 - [ ] §0 OrbStack commercial license 已由项目负责人确认 / 激活(若用 OrbStack 且属商业用途;详 §0 "License 注意")—— 用 Docker Desktop 则本项不适用,标 `[x]` 跳过
-- [ ] §0 ARM64 manifest 核验记录在案(Apple Silicon 必做;`koide3/gtsam_docker:humble` 实测仅 `linux/amd64`,2026-05-15 已记入本 runbook;每次 base image bump 重新核验一次)
+- [ ] §0 ARM64 manifest 核验记录在案(Apple Silicon 必做;`koide3/gtsam_docker:humble` **与** `osrf/ros:noetic-desktop-full` 实测均仅 `linux/amd64`,2026-05-15 已记入本 runbook;每次 base image bump 重新核验一次)
 - [ ] §1 容器运行时 daemon 就绪(`docker info` 通过)
 - [ ] §2 (可选)XQuartz 安装并 `xhost +localhost` 验证可见(`xhost | grep LOCAL:on`)
-- [ ] §3.1 Kalibr 镜像构建成功(tag = `kalibr:ros1-noetic-YYYY-MM-DD`)
-- [ ] §3.2 Kalibr smoke test 通过(两条命令都返回预期)
+- [ ] §3.1 Kalibr 镜像构建成功(tag = `kalibr:ros1-noetic-YYYY-MM-DD`;Apple Silicon 上必须 `--platform linux/amd64`;加 flag 后预期 2 条上游 Dockerfile 告警,详 §3.1 "构建告警")
+- [ ] §3.2 Kalibr smoke test 通过(两条 `docker run` 都加 `--platform linux/amd64`,都返回预期)
 - [ ] §4.1 DVLC 镜像构建成功(tag = `dvlc:humble-YYYY-MM-DD`,**不是** with_superglue 变体;Apple Silicon 上必须 `--platform linux/amd64`)
 - [ ] §4.2 DVLC smoke test 通过(`ros2 pkg executables` + `ldconfig` 都返回预期;两条 `docker run` 都加 `--platform linux/amd64`)
 - [ ] §6 `docs/ops/docker_image_log.csv` 存在,header 行齐全(含 `image_platform` + `host_platform`,二者都是 manifest 风格字符串如 `linux/amd64` / `linux/arm64`),每个 image 至少一行(image_id + upstream_commit + base_image + 平台字段 均填);header schema 一旦存在,不可静默改 schema(重跑会 fail-closed,见 §6)

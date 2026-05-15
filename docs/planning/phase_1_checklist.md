@@ -32,7 +32,7 @@
 - [ ] A.1.1 Python ≥ 3.11 + `uv`(`uv sync` 通过)
 - [ ] A.1.2 Git + LFS(若任何 capture 走 LFS)
 - [ ] A.1.3 OpenCV w/ contrib(`opencv-contrib-python` ≥ 4.10;ChArUco / AprilTag detectors)
-- [x] A.1.4 ROS 发行版 = **ROS 2 Humble(Ubuntu 22.04)** —— **R0.3 closed(2026-05-15,用户锁定 distro)**。项目全局 distro:bench DVLC 容器 = Humble(`koide3/gtsam_docker:humble`,`linux/amd64` 仿真,详 `docs/ops/docker_setup.md` §0);bench Kalibr 容器 = ROS 1 Noetic(Kalibr 未迁 ROS 2,与本决策解耦);Orin 车端 native = Humble(需 JetPack 6 / L4T r36;见 §A.5 A.5.1)。容器运行时 = OrbStack。**非 R0.3 的后续工作**(不阻断 R0.3 closure):Orin Phase 2/3 部署矩阵 detail = Phase 1 closure 后随 Phase 2 规划写 `docs/ops/orin_deployment.md`;DVLC bench Docker OrbStack 仿真首次实测 perf = Gate A'(`dependencies.md` §7 "DVLC bench 构建通过" 项),不阻断 Phase 1a。
+- [x] A.1.4 ROS 发行版 = **ROS 2 Humble(Ubuntu 22.04)** —— **R0.3 closed(2026-05-15,用户锁定 distro)**。项目全局 distro:bench DVLC 容器 = Humble(`koide3/gtsam_docker:humble`,`linux/amd64` 仿真,详 `docs/ops/docker_setup.md` §0);bench Kalibr 容器 = ROS 1 Noetic(Kalibr 未迁 ROS 2,与本决策解耦;Kalibr base 亦仅 `linux/amd64`,Apple Silicon 走 amd64 仿真,详 `docs/ops/docker_setup.md` §0);Orin 车端 native = Humble(需 JetPack 6 / L4T r36;见 §A.5 A.5.1)。容器运行时 = OrbStack。**非 R0.3 的后续工作**(不阻断 R0.3 closure):Orin Phase 2/3 部署矩阵 detail = Phase 1 closure 后随 Phase 2 规划写 `docs/ops/orin_deployment.md`;DVLC bench Docker OrbStack 仿真首次实测 perf = Gate A'(`dependencies.md` §7 "DVLC bench 构建通过" 项),不阻断 Phase 1a。
 - [ ] A.1.5 `linuxptp`(`ptp4l` + `phc2sys`)on bench + Orin;PTP master 源(GPS 模块 / bench switch)
 - [ ] A.1.6 I2C tools(`i2c-tools` 含 `i2ctransfer`)on bench host + Orin;`/dev/i2c-N` udev 规则
 - [ ] A.1.7 NumPy / SciPy / Pandas(残差统计 + 互相关)
