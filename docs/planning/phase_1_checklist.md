@@ -67,6 +67,7 @@
 | `scripts/sync_xcorr.py` | 跑动 target 互相关时延估计 | Stage 4.2 | 待写 |
 | `scripts/time_offset_to_matrix.py` | PTP + xcorr 报告 → schema-valid `time_offset` YAML | Stage 4.3 | 待写 |
 | `scripts/cam_to_lidar_optimize.py` | LiDAR → Camera 方向 + retro AprilTag + DVLC held-out | Stage 5 | 待写 |
+| `scripts/dvlc_residual_extract.py` | DVLC `calib.json` → NID 残差 + ΔT (vs target-based published) → closure_report evidence(**非** publisher 路径) | Stage 5 cross-check + Phase 3 maintenance recheck | 待写 |
 | `scripts/sub_lidar_closure_check.py` | chain 投影 round-trip 残差 | Stage 6 | 待写 |
 | `scripts/check_phase_1a_closure.py` | ledger 扫描 + 总门禁判定 | Phase 1a 收尾 | 待写 |
 | `scripts/check_calibration_coverage.py` | PreToolUse hook;evidence ledger 覆盖率 | Phase report 提交 | 待写(见 CLAUDE.md 覆盖闸) |
@@ -75,7 +76,8 @@
 
 ### A.4 物理资产 / 场地
 
-- [ ] A.4.1 ChArUco 板(打印件即可,A2 或更大;Stage 3 全部)— 平整背板 + 已知边长
+- [ ] A.4.1 **ChArUco 板**(打印件即可,A2 或更大;**Stage 3a + 3b OpenCV intrinsic validation 用**)— 平整背板 + 已知边长
+- [ ] A.4.1b **AprilGrid 板**(Kalibr 原生 6×6 标准 board,A0/A1;**Stage 3c Kalibr multi-cam extrinsic 用** —— Kalibr 不直接支持 ChArUco,所以 1a.C.X 必须用 AprilGrid)— 平整背板 + 已知 tag 边长 + 已知 spacing-to-tag-size 比;`configs/targets/aprilgrid_a0.yaml` 同步落 spec
 - [ ] A.4.2 测试场直线特征源(墙角 / 地面标线 / 已知棋盘;Stage 3a ISP 分类用)
 - [ ] A.4.3 普通 AprilTag(打印件,Stage 4.2 跑动 target 可复用)
 - [ ] A.4.4 **R0.5 0.5m × 0.5m 3M DG3 retroreflective AprilTag**(Stage 5,**Gate A'**)

@@ -296,9 +296,15 @@ Pre-drive RMS 触发器在 angular space ≤2 px 等价 — 两通道均为 3840
 | DVLC core | MIT | ✓ | ✓ | ⚠(ROS+PCL+GTSAM+Ceres 依赖;bench 主用)| **禁用 SuperGlue init**(非商业许可证)|
 | OCaMo | MIT | ✓ | ✓ | ⚠(待验证 Orin 构建)| **仅 advisory**;不可承担安全关键决策;只路由 Tier 1-2 |
 | **TIER IV CalibrationTools** | **GPL-3.0** | ✗(copyleft)| 仅参考架构 | ✗ | **采纳 sensor-kit/frame 纪律 + manager UI pattern**;拒绝作为主栈 |
-| OpenCalib / PJLab | Apache-2.0 | ⚠(维护停滞 >1 年)| 仅 taxonomy 参考 | ✗ | 关注 revival;暂不接入 |
+| OpenCalib / PJLab | Apache-2.0 | ✓(last commit 2024-06 ≈ Kalibr 时间窗)| 仅 taxonomy 参考 | ✗ | **不接入主栈**:理由是算法适配 + 凝聚度 + 生态,**非**维护停滞(见下方注 †)|
 
-Maintenance gate 是多维评估:commit volume + open-issue 模式 + ROS distro 兼容 + 依赖腐烂程度 —— **不**靠 "last commit date 一项指标"。
+† **OpenCalib defer 真实理由**(2026-05-15 更正,原 "维护停滞 >1 年" 措辞与事实不符 —— OpenCalib 最近 commit 2024-06-17 / 11 mo,Kalibr 是 2024-03-08 / 14 mo,**OpenCalib 反而更新**):
+- **算法适配**:Cam-W ↔ Cam-T 是非对称 pinhole(H120 + H60,焦距比 ~2×)。Kalibr `kalibr_calibrate_cameras` 是为异焦多相机 rig 设计的联合 BA 优化器;OpenCalib `camera2camera` 是 stereo 风格成对外参,不针对该 use case 优化。
+- **凝聚度**:Kalibr 是单一优化器、单一 config 表面;OpenCalib 是 `camera2camera` / `lidar2camera` / `surround_camera` / `lidar2lidar` 多工具集合,质量参差,逐一 vet 成本高。
+- **生态**:Kalibr 引用 >5000,Docker 镜像稳定,异焦多相机参考 rig 文档丰富(Skybotix / Realsense);OpenCalib 2022 发布,PJLab 外采用稀薄。
+- License 两边都不卡(BSD vs Apache-2.0)—— 不是差异点。
+
+Maintenance gate 是多维评估:commit volume + open-issue 模式 + ROS distro 兼容 + 依赖腐烂程度 —— **不**靠 "last commit date 一项指标",更不能用 "停滞" 作为单一 defer 借口。
 
 ---
 
@@ -591,7 +597,7 @@ schema_version: 2.0   # 同一时刻仅一个 active 版本
 | 工具 | License | 决策 | 理由 |
 |---|---|---|---|
 | koide3/direct_visual_lidar_calibration | MIT | **主路径**(cross-check + Phase 3 recheck)| 基于 NID;支持 ROS1/2;spinning + 非重复扫描 LiDAR 均可;ICRA 2023;**禁用 SuperGlue init**(非商业)|
-| OpenCalib/PJLab SensorsCalibration | Apache-2.0 | 拒绝 —— 仅 taxonomy 参考 | 维护停滞 >1 年 |
+| OpenCalib/PJLab SensorsCalibration | Apache-2.0 | 拒绝 —— 仅 taxonomy 参考 | 本表是 **Cam↔LiDAR target-less**:OpenCalib `lidar2camera` 是 target-based + intensity-edge 流程,不提供 NID / mutual-information 目标函数,**不能**做 target-less cross-check;DVLC 基于 NID,直接落 Phase 3 maintenance recheck use case。凝聚度(多工具集合)+ 生态(引用稀薄)继续不利。**不是**维护停滞(2026-05-15 更正:OpenCalib last commit 比 Kalibr 还新 —— 见 §8 注 †)|
 | CalibRefine | research code | 观察(R3)| 学习类;未验证 |
 | EdO-LCEC | research code | 观察(R3)| 环境驱动;未验证 |
 | Edge-alignment / MI 自研 | —— | 工具 | DVLC 内部 |
@@ -634,7 +640,7 @@ schema_version: 2.0   # 同一时刻仅一个 active 版本
 | **Autoware Calibration Tools** | Apache-2.0(core);TIER IV 部分 GPL-3.0 | 仅参考 | 采纳:sensor-kit / frame 约定 + manager UI 模式。拒绝:作为主栈使用 GPL-3.0 TIER IV |
 | **Apollo Cyber + calibration** | Apache-2.0 | 仅参考 | 采纳:"calibration service + validation report" 概念。拒绝:Apollo Cyber 中间件耦合 |
 | **NVIDIA DriveWorks** | Proprietary | 拒绝 | 闭源;只参考公开文档 |
-| **OpenCalib/PJLab** | Apache-2.0 | 仅参考 taxonomy | 采纳:子问题分类。拒绝:维护停滞 |
+| **OpenCalib/PJLab** | Apache-2.0 | 仅参考 taxonomy | 采纳:子问题分类。拒绝主栈使用:算法适配 + 凝聚度 + 生态(详 §8 注 †)。**非**维护停滞 |
 | **RoboSense vendor SDK** | Proprietary | 工具 | 用于健全性检查 |
 | **Livox vendor SDK** | Vendor | 不适用 | M1P/Helios 是 RoboSense |
 

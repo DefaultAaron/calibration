@@ -85,7 +85,7 @@ R0 项编号(R0.1-R0.11)与 gate 分类**正交**:gate 反映依赖关系,编号
 
 | 子任务 | 工具 | 产出 | 通过判据 |
 |---|---|---|---|
-| 1a.C.X.50.1 — 50mm baseline Kalibr multi-cam 采集 | Kalibr multi-cam,共视 ChArUco | `runs/cam_cam_projection_50mm/<run_id>/` | Capture diversity:Cam-T center cone 内 ≥10 共视靶位置 |
+| 1a.C.X.50.1 — 50mm baseline Kalibr multi-cam 采集 | Kalibr multi-cam,共视 **AprilGrid**(Kalibr 原生靶标;**不是 ChArUco** —— Kalibr 不直接支持 ChArUco,ChArUco 仅用于 OpenCV intrinsic validation 1a.C.W2/T2)| `runs/cam_cam_projection_50mm/<run_id>/` | Capture diversity:Cam-T center cone 内 ≥10 共视靶位置 |
 | 1a.C.X.50.2 — 50mm baseline extrinsic 估算 | Kalibr → wrapper `kalibr_to_matrix.py` strip stereo artifacts | `matrix_kind: cam_cam_projection_extrinsic` published | Projection residual P95 < 1px (median <0.5px) **inside Cam-T center cone**;边缘外推不计 |
 | 1a.C.X.50.3 — Anti-stereo guard 验证 | `tests/test_anti_stereo_ast.py` + schema validator | CI green | `usage_contract: projection_only` present;无 stereo 字段;AST scanner 无 violation |
 | 1a.C.X.250.{1,2,3} — 250mm baseline 同上 | 同上 | 独立 published matrix | 同上 |

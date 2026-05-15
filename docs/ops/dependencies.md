@@ -108,10 +108,18 @@ Clone 到顶层(`<calibration-repo>/<dir>/`),gitignored。每个 clone 必须 pi
   git clone https://github.com/ApolloAuto/apollo.git
   ```
 
-- [x] **OpenCalib (PJLab SensorsCalibration)** —— Apache-2.0 但维护停滞 >1 年(workflow §8 maintenance gate 不通过);仅作 taxonomy 参考。
+- [x] **OpenCalib (PJLab SensorsCalibration)** —— Apache-2.0;仅作 taxonomy 参考,不进主栈。
+
+  **Defer 理由(2026-05-15 更正)**:原 "维护停滞 >1 年" 措辞不成立 —— OpenCalib 最近 commit 2024-06-17(~11 mo),Kalibr 是 2024-03-08(~14 mo),OpenCalib 反而更新;**maintenance 不是差异点**。真实 defer 理由如下:
+  - **算法适配**:Cam-W ↔ Cam-T 是非对称 pinhole 对(H120 + H60,焦距比 ~2×)。Kalibr `kalibr_calibrate_cameras` 是为异焦多相机 rig 设计的联合 BA 优化器(每相机独立 distortion model;相机间 extrinsic 联合估计);OpenCalib `camera2camera` 是 stereo 风格成对外参工具,不针对该 use case 优化。注:`kalibr_calibrate_cameras` 本身**不做相机间时间偏移联合估计**(只 `kalibr_calibrate_imu_camera` 做);相机间时间对齐由 Stage 4 的 cross-correlation 单独处理。
+  - **凝聚度**:Kalibr 是单一优化器、单一 config 表面。OpenCalib 是 `camera2camera` / `lidar2camera` / `surround_camera` / `lidar2lidar` 等多个独立工具的集合,质量参差(Issue 关闭率不均),逐一 vet 成本高。
+  - **生态 / 引用**:Kalibr 引用 >5000、Docker 镜像稳定(`Dockerfile_ros1_20_04` CI 维持)、异焦多相机参考 rig 文档多(Skybotix / Realsense)。OpenCalib 2022 发布,PJLab 外采用稀薄,第三方 issue / Stack Overflow 覆盖薄。
+  - **License**:两边都不卡(Kalibr BSD,OpenCalib Apache-2.0)—— 不是差异点。
+
+  **MATLAB Camera Calibrator / Lidar Toolbox** 在更上游被 OSS-first gate 卡掉(CLAUDE.md §"OSS-first principle (load-bearing)"):专有许可证不能 vendor,每个 contributor / 未来 agent / 新机器都需独立 seat;`R20XX` 版本间算法漂移(默认 RANSAC + outlier 阈值)不利于复现性 plumbing 的 pin-到-commit 契约;GUI-first 工具链在 `-nodisplay` 下 evidence 捕获不顺。算法质量本身不是问题。
 
   ```bash
-  # 只读:
+  # 只读 taxonomy 参考:
   git clone https://github.com/PJLab-ADG/SensorsCalibration.git
   ```
 
