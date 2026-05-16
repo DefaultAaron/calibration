@@ -20,6 +20,8 @@ direct_visual_lidar_calibration
 lidar_camera_calibrator
 autoware_calibration_tools
 rslidar_sdk
+OCaMo
+lidar_camera_calibration
 
 # ── calibration captures (point clouds, images) and outputs ──────────
 data

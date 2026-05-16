@@ -173,14 +173,17 @@ docker tag kalibr:ros1-noetic-2026-05-15 kalibr:latest
 **必须**使用 `--entrypoint /bin/bash`(详见上方 entrypoint 警告)。
 
 ```bash
-# 验证 kalibr 命令在 PATH 中可见
+# 验证 1:kalibr 可执行文件已构建到 catkin lib 目录。
+# ROS 1 catkin 把 package 可执行文件装到 <ws>/devel/lib/<pkg>/,该目录**不在** $PATH 上 ——
+# 所以 `which kalibr_calibrate_cameras` / `command -v` 会"找不到",这是**正常现象**,
+# 不代表构建失败;catkin 用 `rosrun <pkg> <exec>` 解析 package 可执行文件(见验证 2)。
 docker run --rm --platform linux/amd64 --entrypoint /bin/bash kalibr:latest -lc "
   source /opt/ros/noetic/setup.bash &&
   source /catkin_ws/devel/setup.bash &&
-  which kalibr_calibrate_cameras
+  ls /catkin_ws/devel/lib/kalibr/kalibr_calibrate_cameras
 "
 
-# 验证可以打印 help(确认 Python + Boost + sm/aslam 链路完整)
+# 验证 2:用 rosrun 打印 help(确认 Python + Boost + sm/aslam 链路完整)
 docker run --rm --platform linux/amd64 --entrypoint /bin/bash kalibr:latest -lc "
   source /opt/ros/noetic/setup.bash &&
   source /catkin_ws/devel/setup.bash &&
@@ -188,7 +191,9 @@ docker run --rm --platform linux/amd64 --entrypoint /bin/bash kalibr:latest -lc 
 "
 ```
 
-预期:第一条返回 `/catkin_ws/devel/lib/kalibr/kalibr_calibrate_cameras` 之类的绝对路径;第二条输出 `--bag --topics --models --target ...` 参数说明,且 `--models` 帮助列出 **`pinhole-radtan`、`pinhole-equi`、`pinhole-fov`、`omni-radtan`、`omni-none`、`eucm-none`、`ds-none`**(注意 Kalibr 不支持 OpenCV 12-param rational distortion 模型;下一节说明影响)。
+预期:验证 1 回显 `/catkin_ws/devel/lib/kalibr/kalibr_calibrate_cameras`(文件存在 = 构建成功)—— **不要用 `which` / `command -v` 验证**:catkin lib 目录不在 `$PATH` 上,这两个命令会"找不到"但**不代表 Kalibr 没装好**,`rosrun` 才是 ROS 1 package 可执行文件的正确解析方式。验证 2 输出 `--bag --topics --models --target ...` 参数说明,且 `--models` 帮助列出 **`pinhole-radtan`、`pinhole-equi`、`pinhole-fov`、`omni-radtan`、`omni-none`、`eucm-none`、`ds-none`**(注意 Kalibr 不支持 OpenCV 12-param rational distortion 模型;下一节说明影响)。
+
+**headless 运行的 GTK / X11 告警(预期,无害)**:验证 2(以及任何 kalibr Python 入口)在**没有 XQuartz / 没有 `DISPLAY`** 时,会在 stderr 打印 `Unable to init server: Could not connect: Connection refused` + `Gdk-CRITICAL ... gdk_cursor_new_for_display: assertion 'GDK_IS_DISPLAY (display)' failed` —— kalibr 启动时 import 了带 GUI 的库,无 X display 时它**告警后继续**,`--help` 仍正常打印,**不是失败**。要消除:跑 §2 的 XQuartz,或在命令尾部加 `2>/dev/null`(仅 smoke test 可这样;实跑标定若要看残差 GUI 仍需 XQuartz)。
 
 ### §3.3 实际运行示例(Cam-W ↔ Cam-T extrinsic-only BA)
 
@@ -242,6 +247,21 @@ docker run -it --rm \
 
 ### §4.1 构建
 
+**构建前置:DVLC thirdparty submodules 必须已 checkout。** 上游 DVLC 的 `CMakeLists.txt` 直接从 `thirdparty/Sophus`、`thirdparty/json/include`、`thirdparty/nanoflann/include` 加 include path;这些不是 apt/rosdep 依赖。若 `git submodule status` 行首是 `-`,说明只注册了 submodule、内容未拉取;此时 Docker build context 会很小(约 1-2 MB),`colcon build` 最终会报 `sophus/se3.hpp` 或 `nlohmann/json.hpp` 找不到。
+
+```bash
+# 必须三行都不是 "-" 开头;预期为空格或 "+" 开头
+git -C direct_visual_lidar_calibration submodule status --recursive
+
+# 若看到 "-" 开头,先拉取 thirdparty 内容再 build
+git -C direct_visual_lidar_calibration submodule update --init --recursive
+
+# fail-fast 检查:这三条都必须存在
+test -f direct_visual_lidar_calibration/thirdparty/Sophus/sophus/se3.hpp
+test -f direct_visual_lidar_calibration/thirdparty/json/include/nlohmann/json.hpp
+test -f direct_visual_lidar_calibration/thirdparty/nanoflann/include/nanoflann.hpp
+```
+
 ```bash
 docker build \
   --platform linux/amd64 \
@@ -271,9 +291,12 @@ DVLC 镜像继承上游 `koide3/gtsam_docker:humble` 的 entrypoint(`/ros_entryp
 docker run --rm --platform linux/amd64 dvlc:latest \
   bash -lc "ros2 pkg executables direct_visual_lidar_calibration"
 
-# 验证 GTSAM / Ceres / PCL 三方库已链入
+# 验证 GTSAM / PCL 动态库可见,且 Ceres 静态库已安装
 docker run --rm --platform linux/amd64 dvlc:latest \
-  bash -lc "ldconfig -p | grep -E 'libgtsam|libceres|libpcl_common' | head -10"
+  bash -lc "
+    ldconfig -p | grep -E 'libgtsam|libpcl_common' | head -10
+    test -f /usr/local/lib/libceres.a
+  "
 ```
 
 **预期 `ros2 pkg executables` 输出**(每行 `direct_visual_lidar_calibration <name>`,顺序可能不同):
@@ -287,7 +310,7 @@ docker run --rm --platform linux/amd64 dvlc:latest \
 
 `find_matches_superglue.py` 出现在 `ros2 pkg executables` 输出中**不算 smoke test 失败** —— CMakeLists.txt 无条件 install,且我们用的是正规 Dockerfile(无 PyTorch / SuperGlue weights),即便误调用也会运行时报错。
 
-第二条 `ldconfig` 应打印至少各一行 `.so` 路径(libgtsam.so / libceres.so / libpcl_common.so)。
+第二条应打印至少各一行 GTSAM / PCL `.so` 路径(libgtsam.so / libpcl_common.so),且 `/usr/local/lib/libceres.a` 存在。Ceres 在当前上游 Dockerfile 路径下以 static library 安装,所以 `ldconfig -p` 不会列出 `libceres.so`;这不代表 Ceres 缺失。
 
 ### §4.3 实际运行示例(target-less cross-check)
 
@@ -463,6 +486,7 @@ docker run -it --rm --platform linux/amd64 \
 | `docker run kalibr:latest ...` 容器立刻退出、命令不执行 | Kalibr Dockerfile 是 shell-form ENTRYPOINT,会吞掉 `<args>`。**必加** `--entrypoint /bin/bash`(详 §3 顶部 entrypoint 警告)。 |
 | Kalibr `rosrun` 报 `command not found`(已经加了 `--entrypoint`) | source 顺序错;**必须** `source /opt/ros/noetic/setup.bash` **再** `source /catkin_ws/devel/setup.bash`,顺序不能颠倒。 |
 | Kalibr `docker build` 报 `InvalidBaseImagePlatform: ... pulled with platform "linux/amd64", expected "linux/arm64"` | base image 只有 amd64、host 是 arm64。§3.1 build 命令加 `--platform linux/amd64` 后该告警**应消除**;若仍出现说明 flag 没加上。同批次另两条告警(`JSONArgsRecommended` ENTRYPOINT shell-form / `LegacyKeyValueFormat` ENV)来自 Kalibr 上游 Dockerfile,非本项目可改 —— 忽略。详 §3.1 "构建告警"。 |
+| DVLC `docker build` 在 `colcon build` 阶段报 `fatal error: sophus/se3.hpp: No such file or directory` 或 `fatal error: nlohmann/json.hpp: No such file or directory` | DVLC 的 git submodules 未 checkout,不是缺 apt 包。先跑 `git -C direct_visual_lidar_calibration submodule status --recursive`;若 `thirdparty/Sophus`、`thirdparty/json`、`thirdparty/nanoflann` 任一行以 `-` 开头,执行 `git -C direct_visual_lidar_calibration submodule update --init --recursive`,再按 §4.1 的三条 `test -f ...` fail-fast 检查确认。 |
 | DVLC `ros2 run` 找不到 package | 容器内未 `source /root/ros2_ws/install/setup.bash`;或镜像构建中 colcon build 失败(回看 `docker build` 末尾输出)。 |
 | GUI 启不来,X11 报 `cannot open display` | (1) XQuartz 未运行;(2) 未跑 `xhost +localhost`;(3) `DISPLAY=host.docker.internal:0` 没传入 `-e`。三项缺一不可。 |
 | volume mount 内容 "看不见" | **Docker Desktop**:Settings → Resources → File Sharing 需包含 `/Users/aaron/Documents`(默认包含,改过路径需手动加)。**OrbStack**:默认共享整个 macOS 文件系统,通常不会触发本问题;若仍看不见,核验 `docker run -v` 路径拼写与宿主绝对路径一致。 |
@@ -486,9 +510,10 @@ docker run -it --rm --platform linux/amd64 \
 - [ ] §2 (可选)XQuartz 安装并 `xhost +localhost` 验证可见(`xhost | grep LOCAL:on`)
 - [ ] §3.1 Kalibr 镜像构建成功(tag = `kalibr:ros1-noetic-YYYY-MM-DD`;Apple Silicon 上必须 `--platform linux/amd64`;加 flag 后预期 2 条上游 Dockerfile 告警,详 §3.1 "构建告警")
 - [ ] §3.2 Kalibr smoke test 通过(两条 `docker run` 都加 `--platform linux/amd64`,都返回预期)
-- [ ] §4.1 DVLC 镜像构建成功(tag = `dvlc:humble-YYYY-MM-DD`,**不是** with_superglue 变体;Apple Silicon 上必须 `--platform linux/amd64`)
-- [ ] §4.2 DVLC smoke test 通过(`ros2 pkg executables` + `ldconfig` 都返回预期;两条 `docker run` 都加 `--platform linux/amd64`)
-- [ ] §6 `docs/ops/docker_image_log.csv` 存在,header 行齐全(含 `image_platform` + `host_platform`,二者都是 manifest 风格字符串如 `linux/amd64` / `linux/arm64`),每个 image 至少一行(image_id + upstream_commit + base_image + 平台字段 均填);header schema 一旦存在,不可静默改 schema(重跑会 fail-closed,见 §6)
+- [x] §4.1 DVLC thirdparty submodules 已 checkout(`thirdparty/Sophus/sophus/se3.hpp`、`thirdparty/json/include/nlohmann/json.hpp`、`thirdparty/nanoflann/include/nanoflann.hpp` 均存在)
+- [x] §4.1 DVLC 镜像构建成功(tag = `dvlc:humble-YYYY-MM-DD`,**不是** with_superglue 变体;Apple Silicon 上必须 `--platform linux/amd64`)
+- [x] §4.2 DVLC smoke test 通过(`ros2 pkg executables` + `ldconfig` 都返回预期;两条 `docker run` 都加 `--platform linux/amd64`)
+- [x] §6 `docs/ops/docker_image_log.csv` 存在,header 行齐全(含 `image_platform` + `host_platform`,二者都是 manifest 风格字符串如 `linux/amd64` / `linux/arm64`),每个 image 至少一行(image_id + upstream_commit + base_image + 平台字段 均填);header schema 一旦存在,不可静默改 schema(重跑会 fail-closed,见 §6)
 - [ ] §6 `THIRD_PARTY_LICENSES.md`(R0 待落)中 Kalibr / DVLC 条目 commit hash 与 csv 一致;若 `THIRD_PARTY_LICENSES.md` 尚不存在,本条仍处 `[ ]` —— 不阻断 §1-§6 标记 `[x]`
 
-全部 11 项 `[x]` 后,本 runbook 视为 **bench 容器 plumbing closure**,可在 [`dependencies.md`](dependencies.md) §7 Gate A 对应行打勾(Kalibr bench 容器构建通过)+ Gate A' 对应行打勾(DVLC bench 构建通过 —— Apple Silicon 仿真路径同样计 closure)。Gate 归属:Kalibr bench 容器 = Gate A(Phase 1a Cam-W↔Cam-T extrinsic);DVLC bench 容器 = Gate A'(Phase 1b cross-check + Phase 3,不阻断 Phase 1a)。`[~]` 状态可记入 phase report 但不计 Gate closure。
+全部 12 项 `[x]` 后,本 runbook 视为 **bench 容器 plumbing closure**,可在 [`dependencies.md`](dependencies.md) §7 Gate A 对应行打勾(Kalibr bench 容器构建通过)+ Gate A' 对应行打勾(DVLC bench 构建通过 —— Apple Silicon 仿真路径同样计 closure)。Gate 归属:Kalibr bench 容器 = Gate A(Phase 1a Cam-W↔Cam-T extrinsic);DVLC bench 容器 = Gate A'(Phase 1b cross-check + Phase 3,不阻断 Phase 1a)。`[~]` 状态可记入 phase report 但不计 Gate closure。

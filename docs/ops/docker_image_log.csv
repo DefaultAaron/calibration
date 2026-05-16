@@ -1,0 +1,3 @@
+image_tag,upstream_repo,upstream_commit,base_image,local_image_id,image_platform,host_platform,built_at_utc,built_by
+dvlc:latest,koide3/direct_visual_lidar_calibration,02a0dc039f5509708f384be4ff3228e0ae09352d,koide3/gtsam_docker:humble,sha256:6efa8d6a8676bcda37933854025210e9324b9d79a7783f5935dd87e3867f837f,linux/amd64,linux/arm64,2026-05-15T10:20:49Z,aaron
+kalibr:ros1-noetic-2026-05-15,ethz-asl/kalibr,1f60227442d25e36365ef5f72cd80b9666d73467,osrf/ros:noetic-desktop-full,sha256:fcb9e3603586ed6f0f819c08609f7502d029dbcdfbe65a7b1c9552817b75520b,linux/amd64,linux/arm64,2026-05-15T09:12:18Z,aaron

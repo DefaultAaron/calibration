@@ -68,6 +68,8 @@ CalibrationTools/
 SensorsCalibration/
 apollo/
 rslidar_sdk/
+OCaMo/
+lidar_camera_calibration/
 # Add more as they land:
 # lidar_camera_calibrator/
 # autoware_calibration_tools/
